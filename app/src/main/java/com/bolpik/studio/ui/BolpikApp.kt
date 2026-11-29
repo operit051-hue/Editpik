@@ -1,5 +1,6 @@
 package com.bolpik.studio.ui
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,18 +66,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -128,7 +133,7 @@ private val topLevelDestinations = listOf(
     TopLevelDestination(BolpikRoutes.COLLAGE, { it.navCollage }, Icons.Filled.GridView, Icons.Outlined.GridView)
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 fun BolpikApp(
     viewModel: BolpikViewModel,
@@ -136,6 +141,9 @@ fun BolpikApp(
     appLanguage: String
 ) {
     val strings = if (appLanguage == "en") EnglishStrings else SpanishStrings
+    val isStartupReady by viewModel.isStartupReady.collectAsStateWithLifecycle()
+
+    ReportDrawnWhen { isStartupReady }
 
     CompositionLocalProvider(LocalBolpikStrings provides strings) {
         val navController = rememberNavController()
@@ -178,6 +186,7 @@ fun BolpikApp(
         ModalNavigationDrawer(
             drawerState = drawerState,
             gesturesEnabled = showChrome,
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             drawerContent = {
                 ModalDrawerSheet(
                     drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -436,6 +445,7 @@ fun BolpikApp(
                                 }
 
                                 composable(BolpikRoutes.PRESETS) {
+                                    LaunchedEffect(Unit) { viewModel.ensurePresetsPreloaded() }
                                     PresetsScreen(
                                         state = presetsState,
                                         customPresets = customPresets,
@@ -449,6 +459,7 @@ fun BolpikApp(
                                 }
 
                                 composable(BolpikRoutes.COLLAGE) {
+                                    LaunchedEffect(Unit) { viewModel.ensureCollagePreloaded() }
                                     CollageScreen(
                                         state = collageState,
                                         viewModel = viewModel,

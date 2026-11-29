@@ -137,6 +137,9 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
     private val _projects = MutableStateFlow<List<BolpikProject>>(emptyList())
     val projects: StateFlow<List<BolpikProject>> = _projects.asStateFlow()
 
+    private val _isStartupReady = MutableStateFlow(false)
+    val isStartupReady: StateFlow<Boolean> = _isStartupReady.asStateFlow()
+
     private val _editorState = MutableStateFlow(EditorUiState())
     val editorState: StateFlow<EditorUiState> = _editorState.asStateFlow()
 
@@ -153,39 +156,53 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
     private val redoStack = ArrayDeque<EditorDocumentSnapshot>()
     private var pendingUndoSnapshot: EditorDocumentSnapshot? = null
     private var autoSaveJob: Job? = null
+    private var presetsPreloaded = false
+    private var collagePreloaded = false
 
     init {
-        preloadStudioDefaults()
         refreshProjects()
     }
 
     fun refreshProjects() {
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                projectsStorage.loadProjects()
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    projectsStorage.loadProjects()
+                }
+                _projects.value = loaded
+            } finally {
+                _isStartupReady.value = true
             }
-            _projects.value = loaded
         }
     }
 
-    private fun preloadStudioDefaults() {
+    fun ensurePresetsPreloaded() {
+        if (presetsPreloaded || _presetsState.value.previewBitmap != null) return
+        presetsPreloaded = true
         viewModelScope.launch {
             val firstSample = PresetsCatalog.samplePhotos.first()
             val sampleBmp = withContext(Dispatchers.IO) {
                 ImageProcessor.decodeDrawableBitmap(appContext, firstSample.drawableRes, 900)
             }
             if (sampleBmp != null) {
-                _presetsState.update {
-                    it.copy(
+                _presetsState.update { current ->
+                    if (current.previewBitmap != null) current
+                    else current.copy(
                         previewBitmap = sampleBmp,
                         previewTitle = firstSample.title,
                         selectedSampleId = firstSample.id,
                         previewUri = null,
-                        selectedRecipeId = PresetsCatalog.builtInRecipes.first().id
+                        selectedRecipeId = current.selectedRecipeId ?: PresetsCatalog.builtInRecipes.first().id
                     )
                 }
             }
+        }
+    }
 
+    fun ensureCollagePreloaded() {
+        if (collagePreloaded || _collageState.value.slots.any { it.bitmap != null }) return
+        collagePreloaded = true
+        viewModelScope.launch {
             val collageSamples = withContext(Dispatchers.IO) {
                 PresetsCatalog.samplePhotos.mapNotNull { sample ->
                     ImageProcessor.decodeDrawableBitmap(appContext, sample.drawableRes, 800)?.let {
@@ -195,17 +212,20 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (collageSamples.isNotEmpty()) {
                 _collageState.update { current ->
-                    val updatedSlots = current.slots.mapIndexed { idx, slot ->
-                        if (idx < collageSamples.size) {
-                            slot.copy(
-                                bitmap = collageSamples[idx].second,
-                                label = collageSamples[idx].first
-                            )
-                        } else {
-                            slot
+                    if (current.slots.any { it.bitmap != null }) current
+                    else {
+                        val updatedSlots = current.slots.mapIndexed { idx, slot ->
+                            if (idx < collageSamples.size) {
+                                slot.copy(
+                                    bitmap = collageSamples[idx].second,
+                                    label = collageSamples[idx].first
+                                )
+                            } else {
+                                slot
+                            }
                         }
+                        current.copy(slots = updatedSlots)
                     }
-                    current.copy(slots = updatedSlots)
                 }
             }
         }

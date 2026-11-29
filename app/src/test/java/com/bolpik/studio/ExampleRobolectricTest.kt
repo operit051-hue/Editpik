@@ -1,11 +1,16 @@
 package com.bolpik.studio
 
+import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
+import android.os.Looper
+import androidx.profileinstaller.ProfileInstallReceiver
 import androidx.test.core.app.ApplicationProvider
+import org.robolectric.Shadows
 import com.bolpik.studio.data.ProjectsStorage
+import com.bolpik.studio.viewmodel.BolpikViewModel
 import com.bolpik.studio.engine.CropDragHandle
 import com.bolpik.studio.engine.ImageProcessor
 import com.bolpik.studio.model.AdjustmentsState
@@ -238,6 +243,33 @@ class ExampleRobolectricTest {
         )
         val widePhysicalAspect = (draggedWide.width * portraitAspect) / draggedWide.height
         assertEquals(16f / 9f, widePhysicalAspect, 0.03f)
+    }
+
+    @Test
+    fun `profile installer receiver is registered for baseline profile installation`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val intent = Intent(ProfileInstallReceiver.ACTION_INSTALL_PROFILE).setPackage(context.packageName)
+        val receivers = context.packageManager.queryBroadcastReceivers(intent, 0)
+        assertTrue(receivers.any { it.activityInfo.name == ProfileInstallReceiver::class.java.name })
+    }
+
+    @Test
+    fun `viewModel skips heavy sample bitmaps on cold startup and loads lazily on demand`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = BolpikViewModel(app)
+
+        // Cold startup should not pre-decode Presets or Collage bitmaps eagerly
+        assertNull(vm.presetsState.value.previewBitmap)
+        assertTrue(vm.collageState.value.slots.all { it.bitmap == null })
+
+        // Wait briefly for IO startup project load to complete and signal TTFD readiness
+        val deadline = System.currentTimeMillis() + 3000L
+        while (!vm.isStartupReady.value && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.isStartupReady.value)
     }
 }
 

@@ -1,0 +1,26 @@
+# Bolpik Studio - Baseline Profile (ART AOT pre-compilation rules)
+# Covers cold startup, navigation, Projects persistence, Presets lab, Editor canvas/pipeline, and Collage studio.
+
+# App Entry & Root Compose Shell
+Lcom/bolpik/studio/MainActivity;
+HSPLcom/bolpik/studio/MainActivity;->**(**)**
+HSPLcom/bolpik/studio/*;->**(**)**
+HSPLcom/bolpik/studio/ui/*;->**(**)**
+
+# Screens (Home, Projects, Presets, Collage, Editor, Export Studio)
+HSPLcom/bolpik/studio/ui/screens/*;->**(**)**
+
+# Editor Canvas, Tool Decks & Custom Vector Stickers
+HSPLcom/bolpik/studio/ui/components/*;->**(**)**
+
+# Theme, Typography & Localized Strings
+HSPLcom/bolpik/studio/ui/theme/*;->**(**)**
+HSPLcom/bolpik/studio/i18n/*;->**(**)**
+
+# ViewModel, DataStore, Projects Storage & Catalog
+HSPLcom/bolpik/studio/viewmodel/*;->**(**)**
+HSPLcom/bolpik/studio/data/*;->**(**)**
+HSPLcom/bolpik/studio/model/*;->**(**)**
+
+# Image Processing Engine (ColorMatrix, Crop, Composite, Collage)
+HSPLcom/bolpik/studio/engine/*;->**(**)**
