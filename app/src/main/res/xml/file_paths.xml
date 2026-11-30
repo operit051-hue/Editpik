@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_images" path="bolpik_exports/" />
+    <cache-path name="camera_captures" path="bolpik_camera/" />
     <files-path name="saved_projects" path="bolpik_saved/" />
 </paths>

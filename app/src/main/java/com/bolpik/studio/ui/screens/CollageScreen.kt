@@ -50,8 +50,6 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -81,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.bolpik.studio.engine.ImageProcessor
 import com.bolpik.studio.i18n.LocalBolpikStrings
 import com.bolpik.studio.model.CollageTemplate
+import com.bolpik.studio.ui.components.BolpikThinSlider
 import com.bolpik.studio.ui.components.ColorSwatchRow
 import com.bolpik.studio.ui.theme.BolpikGreen
 import com.bolpik.studio.ui.theme.BolpikLime
@@ -350,24 +349,21 @@ fun CollageScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(strings.spacing, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(64.dp))
-                                    Slider(
+                                    BolpikThinSlider(
                                         value = state.spacingNorm,
                                         onValueChange = viewModel::setCollageSpacing,
                                         valueRange = 0f..0.06f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.primary,
-                                            activeTrackColor = MaterialTheme.colorScheme.primary
-                                        ),
+                                        activeColor = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(strings.borders, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(64.dp))
-                                    Slider(
+                                    BolpikThinSlider(
                                         value = state.cornerRadiusNorm,
                                         onValueChange = viewModel::setCollageCornerRadius,
                                         valueRange = 0f..0.08f,
-                                        colors = SliderDefaults.colors(thumbColor = BolpikLime, activeTrackColor = BolpikLime),
+                                        activeColor = BolpikLime,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }

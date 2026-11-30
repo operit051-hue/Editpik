@@ -13,6 +13,8 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -29,20 +31,27 @@ import androidx.core.graphics.scale
 import com.bolpik.studio.R
 import com.bolpik.studio.data.PresetsCatalog
 import com.bolpik.studio.model.AdjustmentsState
+import com.bolpik.studio.model.BackgroundRemovalState
 import com.bolpik.studio.model.BrushType
 import com.bolpik.studio.model.CollageSlotItem
 import com.bolpik.studio.model.CollageTemplate
 import com.bolpik.studio.model.CropRectNorm
+import com.bolpik.studio.model.CurvesState
 import com.bolpik.studio.model.DrawStroke
+import com.bolpik.studio.model.EffectsState
 import com.bolpik.studio.model.ExportFormat
 import com.bolpik.studio.model.FrameConfig
 import com.bolpik.studio.model.FrameStyle
+import com.bolpik.studio.model.HslState
+import com.bolpik.studio.model.RetouchState
 import com.bolpik.studio.model.SavedExportItem
+import com.bolpik.studio.model.SelectiveMaskLayer
 import com.bolpik.studio.model.StickerKind
 import com.bolpik.studio.model.StickerLayer
 import com.bolpik.studio.model.TextFontStyle
 import com.bolpik.studio.model.TextLayer
 import com.bolpik.studio.model.TransformState
+import com.bolpik.studio.model.WhiteBalanceState
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -70,7 +79,8 @@ object ImageProcessor {
     fun buildCombinedColorMatrixArray(
         adjustments: AdjustmentsState,
         filterId: String,
-        filterIntensity: Float
+        filterIntensity: Float,
+        whiteBalance: WhiteBalanceState = WhiteBalanceState()
     ): FloatArray {
         val result = ColorMatrix()
 
@@ -192,10 +202,51 @@ object ImageProcessor {
             )
         }
 
+        // 9. White Balance (Temperature & Tint)
+        if (whiteBalance.temperature != 0f) {
+            val wbTemp = (whiteBalance.temperature / 100f) * 42f
+            result.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        1f, 0f, 0f, 0f, wbTemp,
+                        0f, 1f, 0f, 0f, wbTemp * 0.2f,
+                        0f, 0f, 1f, 0f, -wbTemp,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+        if (whiteBalance.tint != 0f) {
+            val wbTint = (whiteBalance.tint / 100f) * 34f
+            result.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        1f, 0f, 0f, 0f, wbTint * 0.5f,
+                        0f, 1f, 0f, 0f, -wbTint,
+                        0f, 0f, 1f, 0f, wbTint * 0.5f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+
         return result.array.copyOf()
     }
 
-    fun decodeDrawableBitmap(context: Context, @DrawableRes resId: Int, maxDim: Int = 1600): Bitmap? {
+    fun createCameraCaptureUri(context: Context): Uri? {
+        return runCatching {
+            val dir = File(context.cacheDir, "bolpik_camera").apply { mkdirs() }
+            val existing = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: emptyList()
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            existing.forEachIndexed { idx, old ->
+                if (idx >= 5 || old.lastModified() < cutoff) old.delete()
+            }
+            val file = File(dir, "bolpik_cam_${System.currentTimeMillis()}.jpg")
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+    }
+
+    fun decodeDrawableBitmap(context: Context, @DrawableRes resId: Int, maxDim: Int = 2400): Bitmap? {
         return runCatching {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(context.resources, resId, opts)
@@ -209,7 +260,7 @@ object ImageProcessor {
         }.getOrNull()
     }
 
-    fun decodeUriBitmap(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
+    fun decodeUriBitmap(context: Context, uri: Uri, maxDim: Int = 4096): Bitmap? {
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(context.contentResolver, uri)
@@ -454,10 +505,28 @@ object ImageProcessor {
         textLayers: List<TextLayer>,
         stickerLayers: List<StickerLayer>,
         frameConfig: FrameConfig,
-        addWatermark: Boolean = false
+        addWatermark: Boolean = false,
+        whiteBalance: WhiteBalanceState = WhiteBalanceState(),
+        curves: CurvesState = CurvesState(),
+        hsl: HslState = HslState(),
+        effects: EffectsState = EffectsState(),
+        retouch: RetouchState = RetouchState(),
+        selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
+        bgMask: SubjectConfidenceMask? = null,
+        bgRemoval: BackgroundRemovalState = BackgroundRemovalState()
     ): Bitmap {
-        val imgW = source.width
-        val imgH = source.height
+        val gradedSource = PixelEffectsEngine.processPixelPipeline(
+            source = source,
+            curves = curves,
+            hsl = hsl,
+            effects = effects,
+            retouch = retouch,
+            selectiveMasks = selectiveMasks,
+            bgMask = bgMask,
+            bgRemoval = bgRemoval
+        )
+        val imgW = gradedSource.width
+        val imgH = gradedSource.height
         val baseMin = min(imgW, imgH).toFloat()
 
         // Compute outer frame padding
@@ -505,16 +574,21 @@ object ImageProcessor {
         }
         canvas.translate(imageRect.left, imageRect.top)
 
-        // 1. Draw Base Image with ColorMatrix
+        // 1 & 2. Draw Graded Base Image + Combined Vignette (preserving transparent background alpha)
+        val effectiveVignette = max(adjustments.vignette, effects.vignette)
         val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            val matrixArray = buildCombinedColorMatrixArray(adjustments, filterId, filterIntensity)
+            val matrixArray = buildCombinedColorMatrixArray(adjustments, filterId, filterIntensity, whiteBalance)
             colorFilter = ColorMatrixColorFilter(ColorMatrix(matrixArray))
         }
-        canvas.drawBitmap(source, 0f, 0f, colorPaint)
+        val layerId = if (effectiveVignette > 0f && (gradedSource.hasAlpha() || bgRemoval.enabled)) {
+            canvas.saveLayer(0f, 0f, imgW.toFloat(), imgH.toFloat(), null)
+        } else {
+            -1
+        }
+        canvas.drawBitmap(gradedSource, 0f, 0f, colorPaint)
 
-        // 2. Vignette Overlay
-        if (adjustments.vignette > 0f) {
-            val strength = (adjustments.vignette / 100f).coerceIn(0f, 1f)
+        if (effectiveVignette > 0f) {
+            val strength = (effectiveVignette / 100f).coerceIn(0f, 1f)
             val cx = imgW / 2f
             val cy = imgH / 2f
             val radius = max(imgW, imgH) * 0.72f
@@ -529,8 +603,17 @@ object ImageProcessor {
                     floatArrayOf(0.45f, 0.75f, 1f),
                     Shader.TileMode.CLAMP
                 )
+                if (layerId != -1) {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                }
             }
             canvas.drawRect(0f, 0f, imgW.toFloat(), imgH.toFloat(), vignettePaint)
+        }
+        if (layerId != -1) {
+            canvas.restoreToCount(layerId)
+        }
+        if (gradedSource !== source && !gradedSource.isRecycled) {
+            gradedSource.recycle()
         }
 
         // 3. Draw Brush Strokes

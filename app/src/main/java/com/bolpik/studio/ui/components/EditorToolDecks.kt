@@ -52,8 +52,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -134,15 +132,21 @@ private val studioColors = listOf(
     0xFFC855FFL
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdjustmentsDeck(
     state: EditorUiState,
     onSelectParam: (AdjustmentParam) -> Unit,
     onValueChange: (AdjustmentParam, Float) -> Unit,
     onValueChangeFinished: () -> Unit,
-    onResetParam: () -> Unit
+    onResetParam: () -> Unit,
+    onUpdateWhiteBalance: (Float, Float) -> Unit = { _, _ -> },
+    onResetWhiteBalance: () -> Unit = {},
+    onToggleNeutralPicker: () -> Unit = {}
 ) {
-    val isEn = LocalBolpikStrings.current.navHome == "Home"
+    val strings = LocalBolpikStrings.current
+    val isEn = strings.navHome == "Home"
+    var subMode by remember { mutableStateOf(0) } // 0 = Ajustes, 1 = Balance de Blancos
     val param = state.selectedAdjParam
     val paramLabel = adjLabel(param, isEn)
     val currentValue = adjustmentValueFor(state.adjustments, param)
@@ -153,122 +157,161 @@ fun AdjustmentsDeck(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
         ) {
-            Text(
-                text = paramLabel,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            // Precision Stepper + Numeric Readout + Reset
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(
-                    onClick = {
-                        onValueChange(param, (currentValue - 2f).coerceIn(param.min, param.max))
-                        onValueChangeFinished()
-                    },
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                ) {
-                    Icon(Icons.Filled.Remove, contentDescription = if (isEn) "Decrease $paramLabel" else "Reducir $paramLabel", modifier = Modifier.size(16.dp))
-                }
-
-                val formatted = if (currentValue > 0.5f) "+${currentValue.roundToInt()}" else "${currentValue.roundToInt()}"
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
+            SegmentedButton(
+                selected = subMode == 0,
+                onClick = { subMode = 0 },
+                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                label = {
                     Text(
-                        text = formatted,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (currentValue != 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        strings.toolAdjust,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
                     )
-                }
+                },
+                modifier = Modifier.testTag("adjust_submode_basic")
+            )
+            SegmentedButton(
+                selected = subMode == 1,
+                onClick = { subMode = 1 },
+                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                label = {
+                    Text(
+                        strings.toolWhiteBalance,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                modifier = Modifier.testTag("adjust_submode_wb")
+            )
+        }
 
-                IconButton(
-                    onClick = {
-                        onValueChange(param, (currentValue + 2f).coerceIn(param.min, param.max))
-                        onValueChangeFinished()
-                    },
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        if (subMode == 1) {
+            WhiteBalancePanel(
+                state = state,
+                onUpdate = onUpdateWhiteBalance,
+                onCommit = onValueChangeFinished,
+                onToggleNeutralPicker = onToggleNeutralPicker,
+                onReset = onResetWhiteBalance
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = paramLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                // Precision Stepper + Numeric Readout + Reset
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = if (isEn) "Increase $paramLabel" else "Aumentar $paramLabel", modifier = Modifier.size(16.dp))
-                }
-
-                if (currentValue != 0f) {
                     IconButton(
-                        onClick = onResetParam,
-                        modifier = Modifier.size(30.dp)
+                        onClick = {
+                            onValueChange(param, (currentValue - 2f).coerceIn(param.min, param.max))
+                            onValueChangeFinished()
+                        },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = if (isEn) "Reset $paramLabel" else "Restablecer $paramLabel",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                        Icon(Icons.Filled.Remove, contentDescription = if (isEn) "Decrease $paramLabel" else "Reducir $paramLabel", modifier = Modifier.size(16.dp))
+                    }
+
+                    val formatted = if (currentValue > 0.5f) "+${currentValue.roundToInt()}" else "${currentValue.roundToInt()}"
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = formatted,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (currentValue != 0f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            onValueChange(param, (currentValue + 2f).coerceIn(param.min, param.max))
+                            onValueChangeFinished()
+                        },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = if (isEn) "Increase $paramLabel" else "Aumentar $paramLabel", modifier = Modifier.size(16.dp))
+                    }
+
+                    if (currentValue != 0f) {
+                        IconButton(
+                            onClick = onResetParam,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = if (isEn) "Reset $paramLabel" else "Restablecer $paramLabel",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Slider(
-            value = currentValue,
-            onValueChange = { onValueChange(param, it) },
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = param.min..param.max,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("adjustment_slider")
-        )
+            BolpikThinSlider(
+                value = currentValue,
+                onValueChange = { onValueChange(param, it) },
+                onValueChangeFinished = onValueChangeFinished,
+                valueRange = param.min..param.max,
+                activeColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("adjustment_slider")
+            )
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
-        ) {
-            items(AdjustmentParam.entries) { item ->
-                val active = item == param
-                val modified = adjustmentValueFor(state.adjustments, item) != 0f
-                FilterChip(
-                    selected = active,
-                    onClick = { onSelectParam(item) },
-                    label = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(adjLabel(item, isEn), style = MaterialTheme.typography.labelLarge)
-                            if (modified) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
-                                )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(AdjustmentParam.entries) { item ->
+                    val active = item == param
+                    val modified = adjustmentValueFor(state.adjustments, item) != 0f
+                    FilterChip(
+                        selected = active,
+                        onClick = { onSelectParam(item) },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(adjLabel(item, isEn), style = MaterialTheme.typography.labelLarge)
+                                if (modified) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary)
+                                    )
+                                }
                             }
-                        }
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -312,15 +355,12 @@ fun FiltersDeck(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Slider(
+                BolpikThinSlider(
                     value = state.filterIntensity,
                     onValueChange = onIntensityChange,
                     onValueChangeFinished = onIntensityChangeFinished,
                     valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = BolpikLime,
-                        activeTrackColor = BolpikLime
-                    ),
+                    activeColor = BolpikLime,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
@@ -430,14 +470,11 @@ fun CropTransformDeck(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Slider(
+            BolpikThinSlider(
                 value = state.transform.straightenDegrees,
                 onValueChange = onStraightenChange,
                 valueRange = -45f..45f,
-                colors = SliderDefaults.colors(
-                    thumbColor = BolpikTeal,
-                    activeTrackColor = BolpikTeal
-                ),
+                activeColor = BolpikTeal,
                 modifier = Modifier.weight(1f)
             )
             Text(
@@ -566,22 +603,19 @@ fun DrawDeck(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(if (isEn) "Size" else "Grosor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
+                    BolpikThinSlider(
                         value = state.activeBrushSizeNorm,
                         onValueChange = onSizeChange,
                         valueRange = 0.006f..0.055f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
-                        ),
+                        activeColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(if (isEn) "Opacity" else "Opacidad", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
+                    BolpikThinSlider(
                         value = state.activeBrushOpacity,
                         onValueChange = onOpacityChange,
                         valueRange = 0.2f..1f,
-                        colors = SliderDefaults.colors(thumbColor = BolpikTeal, activeTrackColor = BolpikTeal),
+                        activeColor = BolpikTeal,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -598,14 +632,11 @@ fun DrawDeck(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(62.dp)
                         )
-                        Slider(
+                        BolpikThinSlider(
                             value = state.activeBrushSizeNorm,
                             onValueChange = onSizeChange,
                             valueRange = 0.006f..0.055f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            ),
+                            activeColor = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -620,11 +651,11 @@ fun DrawDeck(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(62.dp)
                         )
-                        Slider(
+                        BolpikThinSlider(
                             value = state.activeBrushOpacity,
                             onValueChange = onOpacityChange,
                             valueRange = 0.2f..1f,
-                            colors = SliderDefaults.colors(thumbColor = BolpikTeal, activeTrackColor = BolpikTeal),
+                            activeColor = BolpikTeal,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -997,15 +1028,12 @@ fun FramesDeck(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(if (isEn) "Width" else "Grosor", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Slider(
+                BolpikThinSlider(
                     value = state.frameConfig.thicknessNorm,
                     onValueChange = onThicknessChange,
                     onValueChangeFinished = onThicknessChangeFinished,
                     valueRange = 0.02f..0.14f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary
-                    ),
+                    activeColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
             }

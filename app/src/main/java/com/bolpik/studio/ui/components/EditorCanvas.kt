@@ -1,6 +1,7 @@
 package com.bolpik.studio.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,11 +39,14 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,18 +71,24 @@ import com.bolpik.studio.model.CropRectNorm
 import com.bolpik.studio.model.DrawStroke
 import com.bolpik.studio.model.EditorToolTab
 import com.bolpik.studio.model.FrameStyle
+import com.bolpik.studio.model.MaskBrushStroke
+import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.SelectiveMaskLayer
 import com.bolpik.studio.model.StickerKind
 import com.bolpik.studio.model.StickerLayer
 import com.bolpik.studio.model.TextFontStyle
 import com.bolpik.studio.model.TextLayer
 import com.bolpik.studio.ui.theme.BolpikCoral
 import com.bolpik.studio.ui.theme.BolpikCyan
+import com.bolpik.studio.ui.theme.BolpikGreen
 import com.bolpik.studio.ui.theme.JetBrainsMonoFamily
 import com.bolpik.studio.ui.theme.PlusJakartaSansFamily
 import com.bolpik.studio.ui.theme.SpaceGroteskFamily
 import com.bolpik.studio.viewmodel.EditorUiState
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -94,25 +104,36 @@ fun EditorCanvas(
     onEndTransformGesture: () -> Unit,
     onSelectSticker: (String?) -> Unit,
     onTransformSticker: (String, Float, Float, Float, Float) -> Unit,
+    onPickNeutralPoint: (NormPoint) -> Unit = {},
+    onUpdateMaskGeometry: ((SelectiveMaskLayer) -> SelectiveMaskLayer) -> Unit = {},
+    onCommitMaskGeometry: () -> Unit = {},
+    onMaskBrushStroke: (List<NormPoint>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val bmp = state.workingBitmap ?: return
-    val origBmp = state.originalBitmap ?: bmp
+    val workingBmp = state.workingBitmap ?: return
+    val bmp = state.gradedPreviewBitmap ?: workingBmp
+    val origBmp = state.originalBitmap ?: workingBmp
 
-    val colorMatrixArray = remember(state.adjustments, state.activeFilterId, state.filterIntensity) {
+    val colorMatrixArray = remember(
+        state.adjustments,
+        state.activeFilterId,
+        state.filterIntensity,
+        state.whiteBalance
+    ) {
         ImageProcessor.buildCombinedColorMatrixArray(
-            state.adjustments,
-            state.activeFilterId,
-            state.filterIntensity
+            adjustments = state.adjustments,
+            filterId = state.activeFilterId,
+            filterIntensity = state.filterIntensity,
+            whiteBalance = state.whiteBalance
         )
     }
     val colorFilter = remember(colorMatrixArray) {
         ColorFilter.colorMatrix(ColorMatrix(colorMatrixArray))
     }
 
-    var viewZoom by remember(bmp) { mutableFloatStateOf(1f) }
-    var viewPanX by remember(bmp) { mutableFloatStateOf(0f) }
-    var viewPanY by remember(bmp) { mutableFloatStateOf(0f) }
+    var viewZoom by remember(workingBmp) { mutableFloatStateOf(1f) }
+    var viewPanX by remember(workingBmp) { mutableFloatStateOf(0f) }
+    var viewPanY by remember(workingBmp) { mutableFloatStateOf(0f) }
 
     val activeStrokePoints = remember { mutableStateListOf<NormPoint>() }
 
@@ -162,15 +183,18 @@ fun EditorCanvas(
             Color(state.frameConfig.colorArgb)
         }
 
-        // Allow pinch-zoom when NOT in Crop or Draw mode
         val allowCanvasZoom = state.activeToolTab != EditorToolTab.CROP &&
             state.activeToolTab != EditorToolTab.DRAW &&
-            !state.isComparing
+            state.activeToolTab != EditorToolTab.MASKS &&
+            !state.isComparing &&
+            !state.isSamplingNeutral
 
         val currentAllowZoom by rememberUpdatedState(allowCanvasZoom)
         val currentFitW by rememberUpdatedState(fitW)
         val currentFitH by rememberUpdatedState(fitH)
         val currentSplitPos by rememberUpdatedState(state.splitPosition)
+        val currentIsSamplingNeutral by rememberUpdatedState(state.isSamplingNeutral)
+        val currentOnPickNeutral by rememberUpdatedState(onPickNeutralPoint)
 
         val imageBoxModifier = Modifier
             .size(
@@ -191,7 +215,7 @@ fun EditorCanvas(
             }
             .then(
                 if (allowCanvasZoom) {
-                    Modifier.pointerInput(bmp) {
+                    Modifier.pointerInput(workingBmp) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val nextZoom = (viewZoom * zoom).coerceIn(1f, 4f)
                             viewZoom = nextZoom
@@ -206,11 +230,17 @@ fun EditorCanvas(
                     }
                 } else Modifier
             )
-            .pointerInput(bmp) {
+            .pointerInput(workingBmp, framePadPx) {
                 detectTapGestures(
-                    onTap = {
-                        onSelectText(null)
-                        onSelectSticker(null)
+                    onTap = { tap ->
+                        if (currentIsSamplingNeutral) {
+                            val nx = ((tap.x - framePadPx) / currentFitW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            val ny = ((tap.y - framePadPx) / currentFitH.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            currentOnPickNeutral(NormPoint(nx, ny))
+                        } else {
+                            onSelectText(null)
+                            onSelectSticker(null)
+                        }
                     },
                     onDoubleTap = {
                         if (currentAllowZoom) {
@@ -253,6 +283,12 @@ fun EditorCanvas(
             ) {
                 val workingImageBitmap = remember(bmp) { bmp.asImageBitmap() }
                 val originalImageBitmap = remember(origBmp) { origBmp.asImageBitmap() }
+                val hasAlphaCutout = state.bgRemoval.enabled || bmp.hasAlpha()
+                val previewVignette = max(state.adjustments.vignette, state.effects.vignette)
+
+                if (hasAlphaCutout) {
+                    CheckerboardPattern(modifier = Modifier.fillMaxSize())
+                }
 
                 if (state.isComparing) {
                     // Left side: Original | Right side: Edited
@@ -289,29 +325,50 @@ fun EditorCanvas(
                         }
                     }
                 } else {
-                    Image(
-                        bitmap = workingImageBitmap,
-                        contentDescription = "Foto editada en Bolpik",
-                        contentScale = ContentScale.FillBounds,
-                        colorFilter = colorFilter,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    val photoGroupModifier = if (hasAlphaCutout && previewVignette > 0f) {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                    Box(modifier = photoGroupModifier) {
+                        Image(
+                            bitmap = workingImageBitmap,
+                            contentDescription = "Foto editada en Bolpik",
+                            contentScale = ContentScale.FillBounds,
+                            colorFilter = colorFilter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        if (previewVignette > 0f) {
+                            val strength = (previewVignette / 100f).coerceIn(0f, 1f)
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val radius = max(size.width, size.height) * 0.72f
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        0.45f to Color.Transparent,
+                                        0.75f to Color.Black.copy(alpha = strength * 0.24f),
+                                        1f to Color.Black.copy(alpha = strength * 0.84f),
+                                        center = Offset(size.width / 2f, size.height / 2f),
+                                        radius = radius
+                                    ),
+                                    blendMode = if (hasAlphaCutout) BlendMode.SrcAtop else BlendMode.SrcOver
+                                )
+                            }
+                        }
+                    }
                 }
 
-                // Vignette Preview Overlay
-                if (!state.isComparing && state.adjustments.vignette > 0f) {
-                    val strength = (state.adjustments.vignette / 100f).coerceIn(0f, 1f)
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val radius = kotlin.math.max(size.width, size.height) * 0.72f
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                0.45f to Color.Transparent,
-                                0.75f to Color.Black.copy(alpha = strength * 0.24f),
-                                1f to Color.Black.copy(alpha = strength * 0.84f),
-                                center = Offset(size.width / 2f, size.height / 2f),
-                                radius = radius
-                            )
-                        )
+                // Neutral Picker Target Crosshair Indicator
+                state.whiteBalance.neutralPoint?.let { pt ->
+                    if (state.isSamplingNeutral) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = pt.x * size.width
+                            val cy = pt.y * size.height
+                            drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.dp.toPx()))
+                            drawCircle(BolpikGreen, radius = 4.dp.toPx(), center = Offset(cx, cy))
+                        }
                     }
                 }
 
@@ -424,8 +481,21 @@ fun EditorCanvas(
                     }
                 }
 
+                // Selective Mask Interactive Overlay (Radial, Linear, Brush painting)
+                val selectedMask = state.selectiveMasks.firstOrNull { it.id == state.selectedMaskId }
+                if (state.activeToolTab == EditorToolTab.MASKS && !state.isComparing && selectedMask != null) {
+                    SelectiveMaskOverlayCanvas(
+                        mask = selectedMask,
+                        showOverlay = state.showMaskOverlay,
+                        isBrushErasing = state.isMaskBrushErasing,
+                        onUpdateMask = onUpdateMaskGeometry,
+                        onCommitMask = onCommitMaskGeometry,
+                        onBrushStrokeCompleted = onMaskBrushStroke
+                    )
+                }
+
                 // Sticker & Text Interactive Overlays
-                if (!state.isComparing && state.activeToolTab != EditorToolTab.CROP) {
+                if (!state.isComparing && state.activeToolTab != EditorToolTab.CROP && state.activeToolTab != EditorToolTab.MASKS) {
                     val baseMinDp = with(density) { min(fitW, fitH).toDp() }
                     state.stickerLayers.forEach { sticker ->
                         val isSelected = state.selectedStickerId == sticker.id
@@ -548,7 +618,236 @@ fun EditorCanvas(
                 )
             }
         }
+
+        // Neutral sampling instruction pill at bottom center of canvas
+        if (state.isSamplingNeutral) {
+            val isEn = LocalBolpikStrings.current.navHome == "Home"
+            Surface(
+                color = Color(0xD90E1813),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, BolpikGreen.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+            ) {
+                Text(
+                    text = if (isEn) "Tap a gray or white zone for White Balance" else "Toca una zona gris o blanca para calibrar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BolpikGreen,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
+}
+
+private enum class MaskHandleKind { NONE, RADIAL_CENTER, RADIAL_EDGE, LINEAR_START, LINEAR_END }
+
+@Composable
+private fun SelectiveMaskOverlayCanvas(
+    mask: SelectiveMaskLayer,
+    showOverlay: Boolean,
+    isBrushErasing: Boolean,
+    onUpdateMask: ((SelectiveMaskLayer) -> SelectiveMaskLayer) -> Unit,
+    onCommitMask: () -> Unit,
+    onBrushStrokeCompleted: (List<NormPoint>) -> Unit
+) {
+    val activeBrushPoints = remember { mutableStateListOf<NormPoint>() }
+    var activeHandle by remember { mutableStateOf(MaskHandleKind.NONE) }
+    val currentMask by rememberUpdatedState(mask)
+    val currentOnUpdateMask by rememberUpdatedState(onUpdateMask)
+    val currentOnCommitMask by rememberUpdatedState(onCommitMask)
+    val currentOnBrushStroke by rememberUpdatedState(onBrushStrokeCompleted)
+
+    val pointerModifier = when (mask.type) {
+        MaskType.BRUSH -> Modifier.pointerInput(mask.id, isBrushErasing, mask.brushSizeNorm) {
+            detectDragGestures(
+                onDragStart = { start ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    activeBrushPoints.clear()
+                    activeBrushPoints.add(
+                        NormPoint((start.x / w).coerceIn(0f, 1f), (start.y / h).coerceIn(0f, 1f))
+                    )
+                },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    activeBrushPoints.add(
+                        NormPoint((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f))
+                    )
+                },
+                onDragEnd = {
+                    if (activeBrushPoints.size >= 2) {
+                        currentOnBrushStroke(activeBrushPoints.toList())
+                    }
+                    activeBrushPoints.clear()
+                },
+                onDragCancel = { activeBrushPoints.clear() }
+            )
+        }
+        MaskType.RADIAL, MaskType.LINEAR -> Modifier.pointerInput(mask.id, mask.type) {
+            detectDragGestures(
+                onDragStart = { start ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val m = currentMask
+                    activeHandle = if (m.type == MaskType.RADIAL) {
+                        val edgeX = ((m.centerX + m.radiusX).coerceIn(0.05f, 0.98f)) * w
+                        val edgeY = m.centerY * h
+                        val distEdge = hypot(start.x - edgeX, start.y - edgeY)
+                        if (distEdge < 64f) MaskHandleKind.RADIAL_EDGE else MaskHandleKind.RADIAL_CENTER
+                    } else {
+                        val sx = m.centerX * w
+                        val sy = m.centerY * h
+                        val ex = m.endX * w
+                        val ey = m.endY * h
+                        if (hypot(start.x - ex, start.y - ey) <= hypot(start.x - sx, start.y - sy)) {
+                            MaskHandleKind.LINEAR_END
+                        } else {
+                            MaskHandleKind.LINEAR_START
+                        }
+                    }
+                },
+                onDrag = { change, drag ->
+                    change.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val dx = drag.x / w
+                    val dy = drag.y / h
+                    when (activeHandle) {
+                        MaskHandleKind.RADIAL_CENTER -> currentOnUpdateMask {
+                            it.copy(
+                                centerX = (it.centerX + dx).coerceIn(0.02f, 0.98f),
+                                centerY = (it.centerY + dy).coerceIn(0.02f, 0.98f)
+                            )
+                        }
+                        MaskHandleKind.RADIAL_EDGE -> currentOnUpdateMask {
+                            it.copy(
+                                radiusX = (it.radiusX + dx).coerceIn(0.06f, 0.90f),
+                                radiusY = (it.radiusY + dy * 0.5f + dx * 0.5f).coerceIn(0.06f, 0.90f)
+                            )
+                        }
+                        MaskHandleKind.LINEAR_START -> currentOnUpdateMask {
+                            it.copy(
+                                centerX = (it.centerX + dx).coerceIn(0.02f, 0.98f),
+                                centerY = (it.centerY + dy).coerceIn(0.02f, 0.98f)
+                            )
+                        }
+                        MaskHandleKind.LINEAR_END -> currentOnUpdateMask {
+                            it.copy(
+                                endX = (it.endX + dx).coerceIn(0.02f, 0.98f),
+                                endY = (it.endY + dy).coerceIn(0.02f, 0.98f)
+                            )
+                        }
+                        MaskHandleKind.NONE -> Unit
+                    }
+                },
+                onDragEnd = {
+                    activeHandle = MaskHandleKind.NONE
+                    currentOnCommitMask()
+                },
+                onDragCancel = {
+                    activeHandle = MaskHandleKind.NONE
+                }
+            )
+        }
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(pointerModifier)
+    ) {
+        val w = size.width
+        val h = size.height
+        val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+
+        when (mask.type) {
+            MaskType.RADIAL -> {
+                if (!showOverlay) return@Canvas
+                val cx = mask.centerX * w
+                val cy = mask.centerY * h
+                val rx = mask.radiusX * w
+                val ry = mask.radiusY * h
+                drawOval(
+                    color = BolpikGreen.copy(alpha = 0.85f),
+                    topLeft = Offset(cx - rx, cy - ry),
+                    size = Size(rx * 2f, ry * 2f),
+                    style = Stroke(width = 2.dp.toPx(), pathEffect = dash)
+                )
+                // Center move handle
+                drawCircle(Color(0xFF0A120E), radius = 7.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(BolpikGreen, radius = 7.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.2.dp.toPx()))
+                // Edge radius handle
+                val edgePos = Offset((cx + rx).coerceIn(12f, w - 12f), cy)
+                drawCircle(Color(0xFF0A120E), radius = 6.dp.toPx(), center = edgePos)
+                drawCircle(BolpikCyan, radius = 6.dp.toPx(), center = edgePos, style = Stroke(2.2.dp.toPx()))
+            }
+            MaskType.LINEAR -> {
+                if (!showOverlay) return@Canvas
+                val start = Offset(mask.centerX * w, mask.centerY * h)
+                val end = Offset(mask.endX * w, mask.endY * h)
+                drawLine(
+                    color = BolpikGreen.copy(alpha = 0.85f),
+                    start = start,
+                    end = end,
+                    strokeWidth = 2.dp.toPx(),
+                    pathEffect = dash
+                )
+                drawCircle(Color(0xFF0A120E), radius = 7.dp.toPx(), center = start)
+                drawCircle(BolpikGreen, radius = 7.dp.toPx(), center = start, style = Stroke(2.2.dp.toPx()))
+                drawCircle(Color(0xFF0A120E), radius = 7.dp.toPx(), center = end)
+                drawCircle(BolpikCoral, radius = 7.dp.toPx(), center = end, style = Stroke(2.2.dp.toPx()))
+            }
+            MaskType.BRUSH -> {
+                val baseMin = min(w, h)
+                if (showOverlay) {
+                    mask.brushStrokes.forEach { stroke ->
+                        drawMaskBrushStrokePreview(stroke, baseMin, w, h)
+                    }
+                }
+                if (activeBrushPoints.size >= 2) {
+                    drawMaskBrushStrokePreview(
+                        MaskBrushStroke(
+                            points = activeBrushPoints.toList(),
+                            sizeNorm = mask.brushSizeNorm,
+                            isEraser = isBrushErasing
+                        ),
+                        baseMin, w, h
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMaskBrushStrokePreview(
+    stroke: MaskBrushStroke,
+    baseMin: Float,
+    w: Float,
+    h: Float
+) {
+    if (stroke.points.size < 2) return
+    val path = Path().apply {
+        val first = stroke.points.first()
+        moveTo(first.x * w, first.y * h)
+        for (i in 1 until stroke.points.size) {
+            val pt = stroke.points[i]
+            lineTo(pt.x * w, pt.y * h)
+        }
+    }
+    val col = if (stroke.isEraser) BolpikCoral.copy(alpha = 0.28f) else BolpikGreen.copy(alpha = 0.28f)
+    drawPath(
+        path = path,
+        color = col,
+        style = Stroke(
+            width = (baseMin * stroke.sizeNorm).coerceAtLeast(8f),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+    )
 }
 
 @Composable

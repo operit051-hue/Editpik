@@ -1,5 +1,7 @@
 package com.bolpik.studio.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,18 +45,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.FaceRetouchingNatural
 import androidx.compose.material.icons.filled.FilterVintage
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
@@ -68,6 +76,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,15 +100,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.bolpik.studio.R
+import com.bolpik.studio.engine.ImageProcessor
 import com.bolpik.studio.i18n.LocalBolpikStrings
 import com.bolpik.studio.model.BolpikProject
 import com.bolpik.studio.model.EditorToolTab
 import com.bolpik.studio.ui.theme.BolpikGreen
 import com.bolpik.studio.ui.theme.BolpikLime
 import com.bolpik.studio.ui.theme.BolpikTeal
+import kotlinx.coroutines.launch
 import java.io.File
 
 private data class QuickToolCard(
@@ -125,8 +139,11 @@ fun HomeScreen(
 ) {
     val strings = LocalBolpikStrings.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var pendingToolTab by remember { mutableStateOf<EditorToolTab?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var fabExpanded by remember { mutableStateOf(false) }
 
@@ -140,11 +157,69 @@ fun HomeScreen(
         }
     }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val uri = pendingCameraUri
+        val tab = pendingToolTab ?: EditorToolTab.ADJUST
+        pendingCameraUri = null
+        pendingToolTab = null
+        if (captured && uri != null) {
+            onOpenUriInEditor(uri, tab)
+        }
+        // If cancelled (captured == false), return to Home cleanly without error
+    }
+
+    fun launchCameraFlow() {
+        runCatching {
+            val uri = ImageProcessor.createCameraCaptureUri(context)
+            if (uri == null) {
+                scope.launch { snackbarHostState.showSnackbar(strings.cameraCaptureError) }
+                return
+            }
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraUri = null
+            scope.launch { snackbarHostState.showSnackbar(strings.cameraCaptureError) }
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraFlow()
+        } else {
+            pendingToolTab = null
+            scope.launch { snackbarHostState.showSnackbar(strings.cameraPermissionRequired) }
+        }
+    }
+
+    fun requestCameraAndCapture(tab: EditorToolTab = EditorToolTab.ADJUST) {
+        pendingToolTab = tab
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraFlow()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     val quickTools = remember(strings) {
         listOf(
-            QuickToolCard(strings.toolAdjust, "Luz / Light", EditorToolTab.ADJUST, Icons.Filled.Tune, BolpikGreen),
+            QuickToolCard(strings.toolAdjust, strings.toolWhiteBalance, EditorToolTab.ADJUST, Icons.Filled.Tune, BolpikGreen),
             QuickToolCard(strings.toolFilters, "12 LUTs", EditorToolTab.FILTERS, Icons.Filled.PhotoFilter, BolpikLime),
-            QuickToolCard(strings.toolCrop, "Ratio & 90°", EditorToolTab.CROP, Icons.Filled.Crop, BolpikTeal),
+            QuickToolCard(strings.toolCurves, "RGB & Tono", EditorToolTab.CURVES, Icons.Filled.ShowChart, Color(0xFF4ADE80)),
+            QuickToolCard(strings.toolHsl, "8 Colores", EditorToolTab.HSL, Icons.Filled.Palette, BolpikTeal),
+            QuickToolCard(strings.toolMasks, "Radial / Pincel", EditorToolTab.MASKS, Icons.Filled.Gradient, Color(0xFF34D399)),
+            QuickToolCard(strings.toolRemoveBg, "ML Kit PNG", EditorToolTab.REMOVE_BG, Icons.Filled.LayersClear, BolpikGreen),
+            QuickToolCard(strings.toolEffects, "Blur / Grano", EditorToolTab.EFFECTS, Icons.Filled.BlurOn, Color(0xFFA3E635)),
+            QuickToolCard(strings.toolRetouch, "Piel / Detalle", EditorToolTab.RETOUCH, Icons.Filled.FaceRetouchingNatural, BolpikTeal),
+            QuickToolCard(strings.toolCrop, "Ratio & 90°", EditorToolTab.CROP, Icons.Filled.Crop, BolpikGreen),
             QuickToolCard(strings.toolDraw, "Neón / Glow", EditorToolTab.DRAW, Icons.Filled.Brush, Color(0xFF4ADE80)),
             QuickToolCard(strings.toolText, "Studio Type", EditorToolTab.TEXT, Icons.Filled.TextFields, Color(0xFF34D399)),
             QuickToolCard(strings.toolFrame, "Polaroid", EditorToolTab.FRAME, Icons.Filled.Style, Color(0xFFA3E635))
@@ -418,15 +493,15 @@ fun HomeScreen(
                     }
                 }
 
-                val projectsCard: @Composable (Modifier) -> Unit = { cardMod ->
+                val cameraCard: @Composable (Modifier) -> Unit = { cardMod ->
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(22.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                         modifier = cardMod
                             .clip(RoundedCornerShape(22.dp))
-                            .clickable(onClick = onNavigateToProjects)
-                            .testTag("home_open_projects_button")
+                            .clickable { requestCameraAndCapture(EditorToolTab.ADJUST) }
+                            .testTag("home_open_camera_button")
                     ) {
                         Column(
                             modifier = Modifier
@@ -442,23 +517,25 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Filled.FolderOpen,
-                                    contentDescription = null,
+                                    Icons.Filled.PhotoCamera,
+                                    contentDescription = strings.cameraCardTitle,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Column {
                                 Text(
-                                    strings.projectsTitle,
+                                    strings.cameraCardTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    "${projects.size}",
+                                    strings.cameraCardSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -524,7 +601,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         heroCard(Modifier.weight(1.4f).fillMaxHeight())
-                        projectsCard(Modifier.weight(0.8f).fillMaxHeight())
+                        cameraCard(Modifier.weight(0.8f).fillMaxHeight())
                         collageCard(Modifier.weight(0.8f).fillMaxHeight())
                     }
                 } else {
@@ -543,7 +620,7 @@ fun HomeScreen(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            projectsCard(Modifier.weight(1f).fillMaxWidth())
+                            cameraCard(Modifier.weight(1f).fillMaxWidth())
                             collageCard(Modifier.weight(1f).fillMaxWidth())
                         }
                     }
@@ -554,27 +631,11 @@ fun HomeScreen(
             if (filteredTools.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = strings.editingModules,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = "${strings.navPresets} →",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onNavigateToPresets)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = strings.editingModules,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
 
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 18.dp),
@@ -720,6 +781,14 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SpeedDialRow(
+                        label = strings.speedDialCamera,
+                        icon = Icons.Filled.PhotoCamera,
+                        onClick = {
+                            fabExpanded = false
+                            requestCameraAndCapture(EditorToolTab.ADJUST)
+                        }
+                    )
+                    SpeedDialRow(
                         label = strings.speedDialGallery,
                         icon = Icons.Filled.AddPhotoAlternate,
                         onClick = {
@@ -762,11 +831,18 @@ fun HomeScreen(
                 )
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = fabBottomPad)
+        )
     }
 
-    // Centered Quick-Pick Dialog (Gallery or Recent Project, without Studio Samples)
+    // Centered Quick-Pick Dialog (Gallery, Camera, or Recent Project)
     val chosenTab = pendingToolTab
-    if (chosenTab != null) {
+    if (chosenTab != null && pendingCameraUri == null) {
         val localizedTabName = when (chosenTab) {
             EditorToolTab.ADJUST -> strings.toolAdjust
             EditorToolTab.FILTERS -> strings.toolFilters
@@ -775,6 +851,12 @@ fun HomeScreen(
             EditorToolTab.TEXT -> strings.toolText
             EditorToolTab.STICKERS -> strings.toolStickers
             EditorToolTab.FRAME -> strings.toolFrame
+            EditorToolTab.EFFECTS -> strings.toolEffects
+            EditorToolTab.RETOUCH -> strings.toolRetouch
+            EditorToolTab.CURVES -> strings.toolCurves
+            EditorToolTab.HSL -> strings.toolHsl
+            EditorToolTab.MASKS -> strings.toolMasks
+            EditorToolTab.REMOVE_BG -> strings.toolRemoveBg
         }
         AlertDialog(
             onDismissRequest = { pendingToolTab = null },
@@ -797,6 +879,17 @@ fun HomeScreen(
                         Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text(strings.chooseFromGallery, color = MaterialTheme.colorScheme.onPrimary)
+                    }
+
+                    Button(
+                        onClick = { requestCameraAndCapture(chosenTab) },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.speedDialCamera, color = MaterialTheme.colorScheme.onSurface)
                     }
 
                     if (projects.isNotEmpty()) {

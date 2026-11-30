@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Compare
@@ -41,12 +42,18 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FaceRetouchingNatural
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterNone
+import androidx.compose.material.icons.filled.Gradient
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -87,10 +94,17 @@ import com.bolpik.studio.i18n.LocalBolpikStrings
 import com.bolpik.studio.model.EditorToolTab
 import com.bolpik.studio.ui.components.AdjustmentsDeck
 import com.bolpik.studio.ui.components.CropTransformDeck
+import com.bolpik.studio.ui.components.CurvesDeck
 import com.bolpik.studio.ui.components.DrawDeck
+import com.bolpik.studio.ui.components.EditHistoryDialog
 import com.bolpik.studio.ui.components.EditorCanvas
+import com.bolpik.studio.ui.components.EffectsDeck
 import com.bolpik.studio.ui.components.FiltersDeck
 import com.bolpik.studio.ui.components.FramesDeck
+import com.bolpik.studio.ui.components.HslDeck
+import com.bolpik.studio.ui.components.MasksDeck
+import com.bolpik.studio.ui.components.RemoveBgDeck
+import com.bolpik.studio.ui.components.RetouchDeck
 import com.bolpik.studio.ui.components.StickersDeck
 import com.bolpik.studio.ui.components.TextDeck
 import com.bolpik.studio.ui.theme.BolpikGreen
@@ -118,6 +132,7 @@ fun EditorScreen(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
     var overflowExpanded by remember { mutableStateOf(false) }
     var panelCollapsed by remember { mutableStateOf(false) }
 
@@ -156,6 +171,7 @@ fun EditorScreen(
                             onSavePresetClick = { showSavePresetDialog = true },
                             onResetClick = { showResetConfirmDialog = true },
                             onInfoClick = { showInfoDialog = true },
+                            onHistoryClick = { showHistoryDialog = true },
                             onExportClick = onExportClick
                         )
                     }
@@ -180,7 +196,11 @@ fun EditorScreen(
                                 onSelectTab = viewModel::selectToolTab
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                            ActiveToolDeckContent(state = state, viewModel = viewModel)
+                            ActiveToolDeckContent(
+                                state = state,
+                                viewModel = viewModel,
+                                onExportClick = onExportClick
+                            )
                         }
                     }
                 }
@@ -199,6 +219,7 @@ fun EditorScreen(
                                 onSavePresetClick = { showSavePresetDialog = true },
                                 onResetClick = { showResetConfirmDialog = true },
                                 onInfoClick = { showInfoDialog = true },
+                                onHistoryClick = { showHistoryDialog = true },
                                 onExportClick = onExportClick
                             )
                         }
@@ -245,7 +266,11 @@ fun EditorScreen(
                                             .heightIn(max = maxPhoneDeckHeight)
                                             .verticalScroll(rememberScrollState())
                                     ) {
-                                        ActiveToolDeckContent(state = state, viewModel = viewModel)
+                                        ActiveToolDeckContent(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            onExportClick = onExportClick
+                                        )
                                     }
                                 }
 
@@ -329,19 +354,23 @@ fun EditorScreen(
                 Text(
                     if (isEn) {
                         "Project: ${state.projectTitle}\n" +
-                            "Current resolution: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
+                            "Original resolution: ${state.sourceWidth} × ${state.sourceHeight} px\n" +
+                            "Preview canvas: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
                             "Active filter: ${state.activeFilterId}\n" +
-                            "Text layers: ${state.textLayers.size}\n" +
-                            "Stickers: ${state.stickerLayers.size}\n" +
-                            "Brush strokes: ${state.strokes.size}\n" +
+                            "Selective masks: ${state.selectiveMasks.size}\n" +
+                            "Transparent cutout: ${if (state.bgRemoval.enabled) "Yes" else "No"}\n" +
+                            "Text / Stickers / Brush: ${state.textLayers.size} / ${state.stickerLayers.size} / ${state.strokes.size}\n" +
+                            "History steps: ${state.historyEntries.size}\n" +
                             "Status: ${strings.autoSavedLabel}"
                     } else {
                         "Proyecto: ${state.projectTitle}\n" +
-                            "Resolución actual: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
+                            "Resolución original: ${state.sourceWidth} × ${state.sourceHeight} px\n" +
+                            "Lienzo vista previa: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
                             "Filtro activo: ${state.activeFilterId}\n" +
-                            "Capas de texto: ${state.textLayers.size}\n" +
-                            "Stickers: ${state.stickerLayers.size}\n" +
-                            "Trazos de pincel: ${state.strokes.size}\n" +
+                            "Máscaras selectivas: ${state.selectiveMasks.size}\n" +
+                            "Fondo transparente: ${if (state.bgRemoval.enabled) "Sí" else "No"}\n" +
+                            "Textos / Stickers / Pincel: ${state.textLayers.size} / ${state.stickerLayers.size} / ${state.strokes.size}\n" +
+                            "Pasos en historial: ${state.historyEntries.size}\n" +
                             "Estado: ${strings.autoSavedLabel}"
                     }
                 )
@@ -349,6 +378,16 @@ fun EditorScreen(
             confirmButton = {
                 TextButton(onClick = { showInfoDialog = false }) { Text(strings.close) }
             }
+        )
+    }
+
+    if (showHistoryDialog) {
+        EditHistoryDialog(
+            state = state,
+            onUndo = viewModel::undo,
+            onRedo = viewModel::redo,
+            onJumpToStep = viewModel::jumpToHistoryStep,
+            onDismiss = { showHistoryDialog = false }
         )
     }
 }
@@ -364,14 +403,19 @@ private fun EditorCanvasStage(
     onSavePresetClick: () -> Unit,
     onResetClick: () -> Unit,
     onInfoClick: () -> Unit,
+    onHistoryClick: () -> Unit,
     onExportClick: () -> Unit
 ) {
     val strings = LocalBolpikStrings.current
     val isEn = strings.navHome == "Home"
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val veryCompactBar = maxWidth < 360.dp
-        val compactBar = maxWidth < 390.dp
-        val iconBtnSize = if (veryCompactBar) 40.dp else 44.dp
+        val compactBar = maxWidth < 405.dp
+        val iconBtnSize = when {
+            veryCompactBar -> 34.dp
+            compactBar -> 38.dp
+            else -> 44.dp
+        }
 
         if (state.workingBitmap != null) {
             EditorCanvas(
@@ -383,7 +427,13 @@ private fun EditorCanvasStage(
                 onTransformText = viewModel::updateTextLayerTransform,
                 onEndTransformGesture = viewModel::commitContinuousEdit,
                 onSelectSticker = viewModel::selectStickerLayer,
-                onTransformSticker = viewModel::updateStickerTransform
+                onTransformSticker = viewModel::updateStickerTransform,
+                onPickNeutralPoint = viewModel::pickNeutralAt,
+                onUpdateMaskGeometry = { transform ->
+                    viewModel.updateSelectedMask(discreteCommit = false, transform = transform)
+                },
+                onCommitMaskGeometry = viewModel::commitContinuousEdit,
+                onMaskBrushStroke = viewModel::addMaskBrushStroke
             )
         }
 
@@ -410,7 +460,6 @@ private fun EditorCanvasStage(
                         onClick = onBack,
                         modifier = Modifier
                             .size(iconBtnSize)
-                            .minimumInteractiveComponentSize()
                             .testTag("editor_back_button")
                     ) {
                         Icon(
@@ -424,7 +473,6 @@ private fun EditorCanvasStage(
                         enabled = state.canUndo,
                         modifier = Modifier
                             .size(iconBtnSize)
-                            .minimumInteractiveComponentSize()
                             .testTag("editor_undo_button")
                     ) {
                         Icon(
@@ -438,13 +486,24 @@ private fun EditorCanvasStage(
                         enabled = state.canRedo,
                         modifier = Modifier
                             .size(iconBtnSize)
-                            .minimumInteractiveComponentSize()
                             .testTag("editor_redo_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.Redo,
                             contentDescription = if (isEn) "Redo" else "Rehacer",
                             tint = if (state.canRedo) Color.White else Color.White.copy(alpha = 0.28f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onHistoryClick,
+                        modifier = Modifier
+                            .size(iconBtnSize)
+                            .testTag("editor_history_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.History,
+                            contentDescription = strings.historyTitle,
+                            tint = if (state.historyEntries.size > 1) BolpikGreen else Color.White
                         )
                     }
                 }
@@ -590,7 +649,8 @@ private fun EditorCanvasStage(
 @Composable
 private fun ActiveToolDeckContent(
     state: EditorUiState,
-    viewModel: BolpikViewModel
+    viewModel: BolpikViewModel,
+    onExportClick: () -> Unit
 ) {
     when (state.activeToolTab) {
         EditorToolTab.ADJUST -> AdjustmentsDeck(
@@ -598,7 +658,10 @@ private fun ActiveToolDeckContent(
             onSelectParam = viewModel::selectAdjustmentParam,
             onValueChange = viewModel::updateAdjustmentValue,
             onValueChangeFinished = viewModel::commitContinuousEdit,
-            onResetParam = viewModel::resetCurrentAdjustmentParam
+            onResetParam = viewModel::resetCurrentAdjustmentParam,
+            onUpdateWhiteBalance = viewModel::updateWhiteBalance,
+            onResetWhiteBalance = viewModel::resetWhiteBalance,
+            onToggleNeutralPicker = viewModel::toggleNeutralPicker
         )
         EditorToolTab.FILTERS -> FiltersDeck(
             state = state,
@@ -642,6 +705,51 @@ private fun ActiveToolDeckContent(
             onThicknessChange = viewModel::updateFrameThickness,
             onThicknessChangeFinished = viewModel::commitContinuousEdit,
             onColorChange = viewModel::updateFrameColor
+        )
+        EditorToolTab.EFFECTS -> EffectsDeck(
+            state = state,
+            onUpdateEffects = viewModel::updateEffects,
+            onCommit = viewModel::commitContinuousEdit
+        )
+        EditorToolTab.RETOUCH -> RetouchDeck(
+            state = state,
+            onUpdateRetouch = viewModel::updateRetouch,
+            onReset = viewModel::resetRetouch,
+            onCommit = viewModel::commitContinuousEdit
+        )
+        EditorToolTab.CURVES -> CurvesDeck(
+            state = state,
+            onSelectChannel = viewModel::selectCurveChannel,
+            onUpdatePoints = viewModel::updateCurvePoints,
+            onUpdateTonal = viewModel::updateCurvesTonal,
+            onResetChannel = viewModel::resetCurveChannel,
+            onCommit = viewModel::commitContinuousEdit
+        )
+        EditorToolTab.HSL -> HslDeck(
+            state = state,
+            onSelectChannel = viewModel::selectHslChannel,
+            onUpdateChannel = viewModel::updateHslChannel,
+            onResetChannel = viewModel::resetHslChannel,
+            onCommit = viewModel::commitContinuousEdit
+        )
+        EditorToolTab.MASKS -> MasksDeck(
+            state = state,
+            onAddMask = viewModel::addSelectiveMask,
+            onSelectMask = viewModel::selectMask,
+            onUpdateSelectedMask = viewModel::updateSelectedMask,
+            onToggleBrushEraser = viewModel::toggleMaskBrushEraser,
+            onToggleOverlay = viewModel::toggleMaskOverlay,
+            onDeleteMask = viewModel::deleteSelectedMask,
+            onCommit = viewModel::commitContinuousEdit
+        )
+        EditorToolTab.REMOVE_BG -> RemoveBgDeck(
+            state = state,
+            onRemoveBackground = viewModel::removeBackgroundWithMlKit,
+            onRestoreBackground = viewModel::restoreBackground,
+            onResegment = viewModel::resegmentBackground,
+            onUpdateParams = viewModel::updateBgRemovalParams,
+            onCommit = viewModel::commitContinuousEdit,
+            onExportTransparentPng = onExportClick
         )
     }
 }
@@ -697,6 +805,12 @@ private fun localizedToolLabel(tab: EditorToolTab, strings: BolpikStrings): Stri
     EditorToolTab.TEXT -> strings.toolText
     EditorToolTab.STICKERS -> strings.toolStickers
     EditorToolTab.FRAME -> strings.toolFrame
+    EditorToolTab.EFFECTS -> strings.toolEffects
+    EditorToolTab.RETOUCH -> strings.toolRetouch
+    EditorToolTab.CURVES -> strings.toolCurves
+    EditorToolTab.HSL -> strings.toolHsl
+    EditorToolTab.MASKS -> strings.toolMasks
+    EditorToolTab.REMOVE_BG -> strings.toolRemoveBg
 }
 
 private fun iconForToolTab(tab: EditorToolTab): ImageVector = when (tab) {
@@ -707,4 +821,10 @@ private fun iconForToolTab(tab: EditorToolTab): ImageVector = when (tab) {
     EditorToolTab.TEXT -> Icons.Filled.TextFields
     EditorToolTab.STICKERS -> Icons.Filled.EmojiEmotions
     EditorToolTab.FRAME -> Icons.Filled.FilterNone
+    EditorToolTab.EFFECTS -> Icons.Filled.BlurOn
+    EditorToolTab.RETOUCH -> Icons.Filled.FaceRetouchingNatural
+    EditorToolTab.CURVES -> Icons.Filled.ShowChart
+    EditorToolTab.HSL -> Icons.Filled.Palette
+    EditorToolTab.MASKS -> Icons.Filled.Gradient
+    EditorToolTab.REMOVE_BG -> Icons.Filled.LayersClear
 }

@@ -11,7 +11,13 @@ enum class EditorToolTab(val label: String) {
     DRAW("Pincel"),
     TEXT("Texto"),
     STICKERS("Stickers"),
-    FRAME("Marcos")
+    FRAME("Marcos"),
+    EFFECTS("Efectos"),
+    RETOUCH("Retoque"),
+    CURVES("Curvas"),
+    HSL("HSL"),
+    MASKS("Máscaras"),
+    REMOVE_BG("Quitar fondo")
 }
 
 data class SamplePhoto(
@@ -51,6 +57,193 @@ enum class AdjustmentParam(val label: String, val min: Float, val max: Float) {
     FADE("Desvanecido", 0f, 100f),
     VIGNETTE("Viñeta", 0f, 100f)
 }
+
+data class WhiteBalanceState(
+    val temperature: Float = 0f, // -100..100
+    val tint: Float = 0f,        // -100..100
+    val neutralPoint: NormPoint? = null
+) {
+    val hasChanges: Boolean
+        get() = temperature != 0f || tint != 0f
+}
+
+enum class CurveChannel(val label: String) {
+    RGB("RGB"),
+    RED("Rojo"),
+    GREEN("Verde"),
+    BLUE("Azul")
+}
+
+data class CurvePoint(
+    val x: Float,
+    val y: Float
+)
+
+fun defaultCurvePoints(): List<CurvePoint> = listOf(
+    CurvePoint(0f, 0f),
+    CurvePoint(1f, 1f)
+)
+
+private fun isDefaultPoints(points: List<CurvePoint>): Boolean =
+    points.size == 2 &&
+        kotlin.math.abs(points[0].x) < 0.005f &&
+        kotlin.math.abs(points[0].y) < 0.005f &&
+        kotlin.math.abs(points[1].x - 1f) < 0.005f &&
+        kotlin.math.abs(points[1].y - 1f) < 0.005f
+
+data class CurvesState(
+    val rgbPoints: List<CurvePoint> = defaultCurvePoints(),
+    val redPoints: List<CurvePoint> = defaultCurvePoints(),
+    val greenPoints: List<CurvePoint> = defaultCurvePoints(),
+    val bluePoints: List<CurvePoint> = defaultCurvePoints(),
+    val shadows: Float = 0f,
+    val midtones: Float = 0f,
+    val highlights: Float = 0f
+) {
+    val hasChanges: Boolean
+        get() = !isDefaultPoints(rgbPoints) ||
+            !isDefaultPoints(redPoints) ||
+            !isDefaultPoints(greenPoints) ||
+            !isDefaultPoints(bluePoints) ||
+            shadows != 0f ||
+            midtones != 0f ||
+            highlights != 0f
+
+    fun pointsFor(channel: CurveChannel): List<CurvePoint> = when (channel) {
+        CurveChannel.RGB -> rgbPoints
+        CurveChannel.RED -> redPoints
+        CurveChannel.GREEN -> greenPoints
+        CurveChannel.BLUE -> bluePoints
+    }
+
+    fun withPoints(channel: CurveChannel, points: List<CurvePoint>): CurvesState = when (channel) {
+        CurveChannel.RGB -> copy(rgbPoints = points)
+        CurveChannel.RED -> copy(redPoints = points)
+        CurveChannel.GREEN -> copy(greenPoints = points)
+        CurveChannel.BLUE -> copy(bluePoints = points)
+    }
+}
+
+enum class HslChannel(
+    val labelEs: String,
+    val labelEn: String,
+    val centerHueDeg: Float,
+    val swatchHex: Long
+) {
+    RED("Rojo", "Red", 0f, 0xFFFF3B30L),
+    ORANGE("Naranja", "Orange", 30f, 0xFFFF8A00L),
+    YELLOW("Amarillo", "Yellow", 60f, 0xFFFFD60AL),
+    GREEN("Verde", "Green", 120f, 0xFF10E88AL),
+    CYAN("Cian", "Cyan", 180f, 0xFF2DD4BFL),
+    BLUE("Azul", "Blue", 240f, 0xFF3B82F6L),
+    PURPLE("Morado", "Purple", 275f, 0xFF9333EAL),
+    MAGENTA("Magenta", "Magenta", 315f, 0xFFEC4899L)
+}
+
+data class HslAdjustment(
+    val hue: Float = 0f,        // -100..100
+    val saturation: Float = 0f, // -100..100
+    val luminance: Float = 0f   // -100..100
+) {
+    val hasChanges: Boolean
+        get() = hue != 0f || saturation != 0f || luminance != 0f
+}
+
+data class HslState(
+    val channels: Map<HslChannel, HslAdjustment> = emptyMap()
+) {
+    val hasChanges: Boolean
+        get() = channels.values.any { it.hasChanges }
+
+    fun get(channel: HslChannel): HslAdjustment = channels[channel] ?: HslAdjustment()
+
+    fun withChannel(channel: HslChannel, adj: HslAdjustment): HslState {
+        val next = channels.toMutableMap()
+        if (adj.hasChanges) {
+            next[channel] = adj
+        } else {
+            next.remove(channel)
+        }
+        return copy(channels = next)
+    }
+}
+
+enum class LightLeakStyle(val labelEs: String, val labelEn: String, val accentHex: Long) {
+    NONE("Ninguna", "None", 0xFF4B5563L),
+    EMERALD("Esmeralda", "Emerald", 0xFF10E88AL),
+    AMBER_SUN("Sol Ámbar", "Amber Sun", 0xFFFFA94DL),
+    NEON_PRISM("Prisma Neón", "Neon Prism", 0xFFC855FFL),
+    SOFT_STUDIO("Luz Estudio", "Studio Glow", 0xFFE2FFF3L)
+}
+
+data class EffectsState(
+    val blur: Float = 0f,               // 0..100
+    val vignette: Float = 0f,           // 0..100
+    val grain: Float = 0f,              // 0..100
+    val sharpness: Float = 0f,          // 0..100
+    val lightLeakStyle: LightLeakStyle = LightLeakStyle.NONE,
+    val lightLeakIntensity: Float = 55f // 0..100
+) {
+    val hasChanges: Boolean
+        get() = blur > 0f || vignette > 0f || grain > 0f || sharpness > 0f ||
+            (lightLeakStyle != LightLeakStyle.NONE && lightLeakIntensity > 0f)
+}
+
+data class RetouchState(
+    val skinSmooth: Float = 0f,       // 0..100
+    val clarity: Float = 0f,          // 0..100
+    val shadowLift: Float = 0f,       // 0..100
+    val highlightRecover: Float = 0f  // 0..100
+) {
+    val hasChanges: Boolean
+        get() = skinSmooth > 0f || clarity > 0f || shadowLift > 0f || highlightRecover > 0f
+}
+
+enum class MaskType(val labelEs: String, val labelEn: String) {
+    RADIAL("Circular", "Radial"),
+    LINEAR("Lineal", "Linear"),
+    BRUSH("Pincel", "Brush")
+}
+
+data class MaskBrushStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<NormPoint>,
+    val sizeNorm: Float = 0.07f,
+    val isEraser: Boolean = false
+)
+
+data class SelectiveMaskLayer(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val type: MaskType,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val radiusX: Float = 0.30f,
+    val radiusY: Float = 0.30f,
+    val endX: Float = 0.5f,
+    val endY: Float = 0.85f,
+    val brushStrokes: List<MaskBrushStroke> = emptyList(),
+    val brushSizeNorm: Float = 0.07f,
+    val inverted: Boolean = false,
+    val intensity: Float = 100f,  // 0..100
+    val feather: Float = 45f,     // 0..100
+    val exposure: Float = 25f,    // -100..100
+    val contrast: Float = 0f,     // -100..100
+    val saturation: Float = 0f,   // -100..100
+    val temperature: Float = 0f,  // -100..100
+    val sharpness: Float = 0f,    // 0..100
+    val enabled: Boolean = true
+) {
+    val hasLocalAdjustments: Boolean
+        get() = enabled && intensity > 0f &&
+            (exposure != 0f || contrast != 0f || saturation != 0f || temperature != 0f || sharpness > 0f)
+}
+
+data class BackgroundRemovalState(
+    val enabled: Boolean = false,
+    val threshold: Float = 0.5f, // 0.15..0.85
+    val feather: Float = 18f     // 0..100
+)
 
 enum class FilterCategory(val label: String) {
     ALL("Todos"),
@@ -196,12 +389,27 @@ data class EditorDocumentSnapshot(
     val workingBitmap: Bitmap?,
     val appliedCrops: List<AppliedCropStep> = emptyList(),
     val adjustments: AdjustmentsState = AdjustmentsState(),
+    val whiteBalance: WhiteBalanceState = WhiteBalanceState(),
+    val curves: CurvesState = CurvesState(),
+    val hsl: HslState = HslState(),
+    val effects: EffectsState = EffectsState(),
+    val retouch: RetouchState = RetouchState(),
+    val selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
+    val bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
     val filterId: String = "original",
     val filterIntensity: Float = 1f,
     val strokes: List<DrawStroke> = emptyList(),
     val textLayers: List<TextLayer> = emptyList(),
     val stickerLayers: List<StickerLayer> = emptyList(),
     val frameConfig: FrameConfig = FrameConfig()
+)
+
+data class EditorHistoryEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val labelEs: String,
+    val labelEn: String,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val snapshot: EditorDocumentSnapshot
 )
 
 enum class ProjectStatus {
@@ -213,6 +421,13 @@ enum class ProjectStatus {
 data class ProjectEditState(
     val appliedCrops: List<AppliedCropStep> = emptyList(),
     val adjustments: AdjustmentsState = AdjustmentsState(),
+    val whiteBalance: WhiteBalanceState = WhiteBalanceState(),
+    val curves: CurvesState = CurvesState(),
+    val hsl: HslState = HslState(),
+    val effects: EffectsState = EffectsState(),
+    val retouch: RetouchState = RetouchState(),
+    val selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
+    val bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
     val filterId: String = "original",
     val filterIntensity: Float = 1f,
     val strokes: List<DrawStroke> = emptyList(),
@@ -223,6 +438,13 @@ data class ProjectEditState(
     val hasEdits: Boolean
         get() = appliedCrops.isNotEmpty() ||
             adjustments.hasChanges ||
+            whiteBalance.hasChanges ||
+            curves.hasChanges ||
+            hsl.hasChanges ||
+            effects.hasChanges ||
+            retouch.hasChanges ||
+            selectiveMasks.any { it.hasLocalAdjustments } ||
+            bgRemoval.enabled ||
             filterId != "original" ||
             strokes.isNotEmpty() ||
             textLayers.isNotEmpty() ||

@@ -44,8 +44,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -66,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bolpik.studio.i18n.LocalBolpikStrings
 import com.bolpik.studio.model.ExportFormat
+import com.bolpik.studio.ui.components.BolpikThinSlider
+import com.bolpik.studio.ui.components.CheckerboardPattern
 import com.bolpik.studio.ui.theme.BolpikGreen
 import com.bolpik.studio.ui.theme.BolpikLime
 import com.bolpik.studio.ui.theme.BolpikSuccess
@@ -155,6 +155,13 @@ fun ExportStudioScreen(
                 ) {
                     val bmp = state.previewBitmap
                     if (bmp != null) {
+                        if (bmp.hasAlpha()) {
+                            CheckerboardPattern(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp)
+                            )
+                        }
                         Image(
                             bitmap = remember(bmp) { bmp.asImageBitmap() },
                             contentDescription = if (isEn) "Final export preview" else "Vista previa final de exportación",
@@ -163,6 +170,23 @@ fun ExportStudioScreen(
                                 .fillMaxSize()
                                 .padding(12.dp)
                         )
+                        if (bmp.hasAlpha()) {
+                            Surface(
+                                color = Color(0xCC0D1612),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, BolpikGreen.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(16.dp)
+                            ) {
+                                Text(
+                                    text = if (isEn) "PNG • Transparent" else "PNG • Fondo transparente",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = BolpikGreen,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                     if (state.isExporting) {
                         Box(
@@ -275,14 +299,11 @@ fun ExportStudioScreen(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    Slider(
+                                    BolpikThinSlider(
                                         value = state.quality.toFloat(),
                                         onValueChange = { viewModel.setExportQuality(it.toInt()) },
                                         valueRange = 50f..100f,
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = MaterialTheme.colorScheme.primary,
-                                            activeTrackColor = MaterialTheme.colorScheme.primary
-                                        )
+                                        activeColor = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }

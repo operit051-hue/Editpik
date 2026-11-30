@@ -11,27 +11,44 @@ import androidx.test.core.app.ApplicationProvider
 import org.robolectric.Shadows
 import com.bolpik.studio.data.ProjectsStorage
 import com.bolpik.studio.viewmodel.BolpikViewModel
+import com.bolpik.studio.engine.BackgroundRemover
 import com.bolpik.studio.engine.CropDragHandle
 import com.bolpik.studio.engine.ImageProcessor
+import com.bolpik.studio.engine.PixelEffectsEngine
+import com.bolpik.studio.engine.SubjectConfidenceMask
 import com.bolpik.studio.model.AdjustmentsState
 import com.bolpik.studio.model.AppliedCropStep
+import com.bolpik.studio.model.BackgroundRemovalState
 import com.bolpik.studio.model.BrushType
 import com.bolpik.studio.model.CollageSlotItem
 import com.bolpik.studio.model.CollageTemplate
 import com.bolpik.studio.model.CropRectNorm
+import com.bolpik.studio.model.CurvePoint
+import com.bolpik.studio.model.CurvesState
 import com.bolpik.studio.model.DrawStroke
+import com.bolpik.studio.model.EffectsState
 import com.bolpik.studio.model.FrameConfig
 import com.bolpik.studio.model.FrameStyle
+import com.bolpik.studio.model.HslAdjustment
+import com.bolpik.studio.model.HslChannel
+import com.bolpik.studio.model.HslState
+import com.bolpik.studio.model.LightLeakStyle
+import com.bolpik.studio.model.MaskBrushStroke
+import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
 import com.bolpik.studio.model.ProjectEditState
 import com.bolpik.studio.model.ProjectStatus
+import com.bolpik.studio.model.RetouchState
+import com.bolpik.studio.model.SelectiveMaskLayer
 import com.bolpik.studio.model.StickerKind
 import com.bolpik.studio.model.StickerLayer
 import com.bolpik.studio.model.TextFontStyle
 import com.bolpik.studio.model.TextLayer
 import com.bolpik.studio.model.TransformState
+import com.bolpik.studio.model.WhiteBalanceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -270,6 +287,178 @@ class ExampleRobolectricTest {
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(vm.isStartupReady.value)
+    }
+
+    @Test
+    fun `curves LUT and HSL pixel pipeline modify pixels non-destructively`() {
+        val identityLut = PixelEffectsEngine.buildCurveLut(listOf(CurvePoint(0f, 0f), CurvePoint(1f, 1f)))
+        assertEquals(0, identityLut[0])
+        assertEquals(128, identityLut[128])
+        assertEquals(255, identityLut[255])
+
+        val boostedLut = PixelEffectsEngine.buildCurveLut(
+            listOf(CurvePoint(0f, 0f), CurvePoint(0.5f, 0.78f), CurvePoint(1f, 1f))
+        )
+        assertTrue(boostedLut[128] > 175)
+
+        val redSample = createSolidBitmap(24, 24, Color.rgb(210, 40, 40))
+        val out = PixelEffectsEngine.processPixelPipeline(
+            source = redSample,
+            curves = CurvesState(
+                rgbPoints = listOf(CurvePoint(0f, 0f), CurvePoint(0.5f, 0.65f), CurvePoint(1f, 1f))
+            ),
+            hsl = HslState(
+                channels = mapOf(HslChannel.RED to HslAdjustment(hue = 60f, saturation = 20f, luminance = 15f))
+            ),
+            effects = EffectsState(),
+            retouch = RetouchState(),
+            selectiveMasks = emptyList(),
+            bgMask = null,
+            bgRemoval = BackgroundRemovalState()
+        )
+        // Original stays untouched while output is noticeably altered
+        assertEquals(Color.rgb(210, 40, 40), redSample.getPixel(12, 12))
+        val outPixel = out.getPixel(12, 12)
+        assertNotEquals(Color.rgb(210, 40, 40), outPixel)
+        assertTrue(Color.green(outPixel) > 80)
+    }
+
+    @Test
+    fun `neutral white balance sampling and color matrix respond to color cast`() {
+        val warmCastBitmap = createSolidBitmap(30, 30, Color.rgb(200, 175, 130))
+        val (temp, tint) = PixelEffectsEngine.sampleNeutralWhiteBalance(warmCastBitmap, NormPoint(0.5f, 0.5f))
+        // Warm amber sample should suggest cooling compensation (negative temp)
+        assertTrue(temp < 0f)
+
+        val wbMatrix = ImageProcessor.buildCombinedColorMatrixArray(
+            adjustments = AdjustmentsState(),
+            filterId = "original",
+            filterIntensity = 1f,
+            whiteBalance = WhiteBalanceState(temperature = temp, tint = tint)
+        )
+        assertTrue(wbMatrix[14] > wbMatrix[4]) // Blue channel lifted vs Red channel lowered to neutralize amber
+    }
+
+    @Test
+    fun `selective mask alpha supports radial linear and invert modes`() {
+        val radialMask = SelectiveMaskLayer(
+            name = "Radial",
+            type = MaskType.RADIAL,
+            centerX = 0.5f,
+            centerY = 0.5f,
+            radiusX = 0.25f,
+            radiusY = 0.25f,
+            feather = 20f,
+            intensity = 100f,
+            exposure = 60f
+        )
+        val alpha = PixelEffectsEngine.buildSelectiveMaskAlpha(40, 40, radialMask)
+        assertTrue(alpha[20 * 40 + 20] > 0.9f) // Center inside mask
+        assertTrue(alpha[0] < 0.05f)          // Corner outside mask
+
+        val invertedAlpha = PixelEffectsEngine.buildSelectiveMaskAlpha(40, 40, radialMask.copy(inverted = true))
+        assertTrue(invertedAlpha[20 * 40 + 20] < 0.1f)
+        assertTrue(invertedAlpha[0] > 0.9f)
+
+        val base = createSolidBitmap(40, 40, Color.rgb(100, 100, 100))
+        val maskedResult = PixelEffectsEngine.processPixelPipeline(
+            source = base,
+            curves = CurvesState(),
+            hsl = HslState(),
+            effects = EffectsState(),
+            retouch = RetouchState(),
+            selectiveMasks = listOf(radialMask),
+            bgMask = null,
+            bgRemoval = BackgroundRemovalState()
+        )
+        assertTrue(Color.red(maskedResult.getPixel(20, 20)) > Color.red(maskedResult.getPixel(0, 0)) + 20)
+    }
+
+    @Test
+    fun `background removal mask applies alpha transparency and preserves it in final PNG composite`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val source = createSolidBitmap(20, 20, Color.rgb(40, 200, 120))
+        val confBytes = ByteArray(20 * 20) { idx ->
+            val x = idx % 20
+            val y = idx / 20
+            if (x in 6..13 && y in 6..13) 250.toByte() else 10.toByte()
+        }
+        val mask = SubjectConfidenceMask(width = 20, height = 20, confidenceBytes = confBytes)
+
+        val cutout = BackgroundRemover.applyMaskToBitmap(
+            source = source,
+            mask = mask,
+            threshold = 0.5f,
+            feather = 0f
+        )
+        assertEquals(0, Color.alpha(cutout.getPixel(0, 0)))
+        assertEquals(255, Color.alpha(cutout.getPixel(10, 10)))
+
+        val composite = ImageProcessor.renderFinalComposite(
+            context = context,
+            source = source,
+            adjustments = AdjustmentsState(),
+            filterId = "original",
+            filterIntensity = 1f,
+            strokes = emptyList(),
+            textLayers = emptyList(),
+            stickerLayers = emptyList(),
+            frameConfig = FrameConfig(),
+            addWatermark = false,
+            bgMask = mask,
+            bgRemoval = BackgroundRemovalState(enabled = true, threshold = 0.5f, feather = 0f)
+        )
+        assertTrue(composite.hasAlpha())
+        assertEquals(0, Color.alpha(composite.getPixel(1, 1)))
+        assertEquals(255, Color.alpha(composite.getPixel(10, 10)))
+    }
+
+    @Test
+    fun `projects storage persists advanced editing states and binary bg mask`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = ProjectsStorage(context)
+        val bmp = createSolidBitmap(64, 64, Color.MAGENTA)
+        val project = storage.createProject("Avanzado", storage.computeBitmapSignature(bmp), bmp)
+
+        val mask = SubjectConfidenceMask(4, 4, ByteArray(16) { if (it in 5..10) 230.toByte() else 25.toByte() })
+        storage.saveBgMask(project.id, mask)
+
+        val state = ProjectEditState(
+            whiteBalance = WhiteBalanceState(temperature = -25f, tint = 14f, neutralPoint = NormPoint(0.3f, 0.7f)),
+            curves = CurvesState(
+                rgbPoints = listOf(CurvePoint(0f, 0f), CurvePoint(0.4f, 0.55f), CurvePoint(1f, 1f)),
+                shadows = 18f,
+                highlights = -12f
+            ),
+            hsl = HslState(channels = mapOf(HslChannel.BLUE to HslAdjustment(hue = -15f, saturation = 30f, luminance = -8f))),
+            effects = EffectsState(blur = 12f, grain = 22f, sharpness = 35f, lightLeakStyle = LightLeakStyle.EMERALD),
+            retouch = RetouchState(skinSmooth = 40f, clarity = 25f),
+            selectiveMasks = listOf(
+                SelectiveMaskLayer(
+                    name = "Pincel 1",
+                    type = MaskType.BRUSH,
+                    inverted = true,
+                    brushStrokes = listOf(MaskBrushStroke(points = listOf(NormPoint(0.2f, 0.2f), NormPoint(0.6f, 0.6f))))
+                )
+            ),
+            bgRemoval = BackgroundRemovalState(enabled = true, threshold = 0.6f, feather = 18f)
+        )
+
+        storage.saveProjectStateAndPreview(project.id, state, bmp)
+        val restored = storage.loadEditState(project.id)
+        val loadedMask = storage.loadBgMask(project.id)
+
+        assertEquals(-25f, restored.whiteBalance.temperature, 0.01f)
+        assertEquals(3, restored.curves.rgbPoints.size)
+        assertEquals(30f, restored.hsl.get(HslChannel.BLUE).saturation, 0.01f)
+        assertEquals(LightLeakStyle.EMERALD, restored.effects.lightLeakStyle)
+        assertEquals(40f, restored.retouch.skinSmooth, 0.01f)
+        assertEquals(1, restored.selectiveMasks.size)
+        assertTrue(restored.selectiveMasks.first().inverted)
+        assertTrue(restored.bgRemoval.enabled)
+        assertNotNull(loadedMask)
+        assertEquals(4, loadedMask?.width)
+        assertEquals(230, loadedMask!!.confidenceBytes[5].toInt() and 0xFF)
     }
 }
 
