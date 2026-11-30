@@ -140,7 +140,7 @@ fun AdjustmentsDeck(
     onSelectParam: (AdjustmentParam) -> Unit,
     onValueChange: (AdjustmentParam, Float) -> Unit,
     onValueChangeFinished: () -> Unit,
-    onResetParam: () -> Unit,
+    onResetAll: () -> Unit,
     onToggleNeutralPicker: () -> Unit = {},
     onCollapsePanel: (() -> Unit)? = null
 ) {
@@ -151,6 +151,7 @@ fun AdjustmentsDeck(
     val currentValue = adjustmentValueFor(state, param)
     val rounded = currentValue.roundToInt()
     val formatted = if (rounded > 0) "+$rounded" else "$rounded"
+    val hasAnyAdjustment = state.adjustments.hasChanges || state.whiteBalance.hasChanges
 
     val greenAccent = Color(0xFF19E68C)
     val textMain = Color(0xFFE8F0EB)
@@ -254,29 +255,35 @@ fun AdjustmentsDeck(
                     onClick = onToggleNeutralPicker,
                     modifier = Modifier
                         .size(32.dp)
-                        .clip(CircleShape)
-                        .background(if (state.isSamplingNeutral) greenAccent else Color.Transparent)
                         .testTag("wb_neutral_picker_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Colorize,
-                        contentDescription = if (isEn) "Neutral color picker" else "Cuentagotas balance de blancos",
-                        tint = if (state.isSamplingNeutral) Color(0xFF0B110E) else greenAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (state.isSamplingNeutral) greenAccent else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Colorize,
+                            contentDescription = if (isEn) "Neutral color picker" else "Cuentagotas balance de blancos",
+                            tint = if (state.isSamplingNeutral) Color(0xFF0B110E) else greenAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
 
                 IconButton(
-                    onClick = onResetParam,
-                    enabled = rounded != 0,
+                    onClick = onResetAll,
+                    enabled = hasAnyAdjustment,
                     modifier = Modifier
                         .size(32.dp)
                         .testTag("adj_reset_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
-                        contentDescription = if (isEn) "Reset $paramLabel" else "Restablecer $paramLabel",
-                        tint = if (rounded != 0) greenAccent else textMain.copy(alpha = 0.32f),
+                        contentDescription = if (isEn) "Reset all adjustments" else "Restablecer todos los ajustes",
+                        tint = if (hasAnyAdjustment) greenAccent else textMain.copy(alpha = 0.32f),
                         modifier = Modifier.size(18.dp)
                     )
                 }

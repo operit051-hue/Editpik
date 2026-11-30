@@ -6,11 +6,11 @@ HSPLcom/bolpik/studio/MainActivity;-><init>()V
 HSPLcom/bolpik/studio/MainActivity;->onCreate(Landroid/os/Bundle;)V
 
 Lcom/bolpik/studio/ui/BolpikAppKt;
-HSPLcom/bolpik/studio/ui/BolpikAppKt;->BolpikApp(Lcom/bolpik/studio/viewmodel/BolpikViewModel;ZLjava/lang/String;Landroidx/compose/runtime/Composer;I)V
+HSPLcom/bolpik/studio/ui/BolpikAppKt;->BolpikApp(Lcom/bolpik/studio/viewmodel/BolpikViewModel;Ljava/lang/String;Landroidx/compose/runtime/Composer;I)V
 HSPLcom/bolpik/studio/ui/BolpikAppKt;->FloatingBolpikNavDock(Ljava/util/List;Lcom/bolpik/studio/i18n/BolpikStrings;ZLandroidx/navigation/NavDestination;Lkotlin/jvm/functions/Function1;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V
 
 Lcom/bolpik/studio/ui/screens/HomeScreenKt;
-HSPLcom/bolpik/studio/ui/screens/HomeScreenKt;->HomeScreen(ZLjava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;III)V
+HSPLcom/bolpik/studio/ui/screens/HomeScreenKt;->HomeScreen(Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;III)V
 
 Lcom/bolpik/studio/ui/theme/ThemeKt;
 HSPLcom/bolpik/studio/ui/theme/ThemeKt;->BolpikTheme(ZLkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
@@ -26,6 +26,7 @@ Lcom/bolpik/studio/i18n/BolpikStringsKt;
 Lcom/bolpik/studio/i18n/BolpikStrings;
 
 Lcom/bolpik/studio/viewmodel/BolpikViewModel;
+HSPLcom/bolpik/studio/viewmodel/BolpikViewModel;-><init>(Landroid/app/Application;Landroidx/lifecycle/SavedStateHandle;)V
 HSPLcom/bolpik/studio/viewmodel/BolpikViewModel;-><init>(Landroid/app/Application;)V
 HSPLcom/bolpik/studio/viewmodel/BolpikViewModel;->refreshProjects()V
 HSPLcom/bolpik/studio/viewmodel/BolpikViewModel;->isStartupReady()Lkotlinx/coroutines/flow/StateFlow;

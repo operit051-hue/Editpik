@@ -1,9 +1,11 @@
 package com.bolpik.studio.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.bolpik.studio.data.BolpikRepository
 import com.bolpik.studio.data.PresetsCatalog
@@ -68,6 +70,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -165,14 +169,20 @@ data class PresetsUiState(
     val selectedRecipeId: String? = null
 )
 
-class BolpikViewModel(application: Application) : AndroidViewModel(application) {
+class BolpikViewModel @JvmOverloads constructor(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle()
+) : AndroidViewModel(application) {
 
     private val repository = BolpikRepository(application.applicationContext)
     private val projectsStorage = ProjectsStorage(application.applicationContext)
+    private val editorSessionPrefs = application.applicationContext.getSharedPreferences(
+        "bolpik_editor_session",
+        Context.MODE_PRIVATE
+    )
     private val appContext get() = getApplication<Application>().applicationContext
 
-    val darkroomMode: StateFlow<Boolean> = repository.darkroomModeFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val darkroomMode: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
 
     val appLanguage: StateFlow<String> = repository.appLanguageFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "es")
@@ -207,8 +217,16 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
     private var cachedBgMask: SubjectConfidenceMask? = null
     private var pixelRenderJob: Job? = null
     private var autoSaveJob: Job? = null
+    private val autoSaveMutex = Mutex()
+    private var restoreSessionJob: Job? = null
     private var presetsPreloaded = false
     private var collagePreloaded = false
+
+    companion object {
+        private const val KEY_ACTIVE_PROJECT_ID = "active_editor_project_id"
+        private const val KEY_ACTIVE_TOOL_TAB = "active_editor_tool_tab"
+        private const val KEY_SELECTED_ADJ_PARAM = "active_editor_adj_param"
+    }
 
     init {
         refreshProjects()
@@ -282,9 +300,73 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleDarkroomMode() {
-        viewModelScope.launch {
-            repository.setDarkroomMode(!darkroomMode.value)
+    private fun saveEditorSession(
+        projectId: String?,
+        tab: EditorToolTab = _editorState.value.activeToolTab,
+        adjParam: AdjustmentParam = _editorState.value.selectedAdjParam
+    ) {
+        if (projectId == null) {
+            savedStateHandle.remove<String>(KEY_ACTIVE_PROJECT_ID)
+            savedStateHandle.remove<String>(KEY_ACTIVE_TOOL_TAB)
+            savedStateHandle.remove<String>(KEY_SELECTED_ADJ_PARAM)
+            editorSessionPrefs.edit().clear().apply()
+        } else {
+            savedStateHandle[KEY_ACTIVE_PROJECT_ID] = projectId
+            savedStateHandle[KEY_ACTIVE_TOOL_TAB] = tab.name
+            savedStateHandle[KEY_SELECTED_ADJ_PARAM] = adjParam.name
+            editorSessionPrefs.edit()
+                .putString(KEY_ACTIVE_PROJECT_ID, projectId)
+                .putString(KEY_ACTIVE_TOOL_TAB, tab.name)
+                .putString(KEY_SELECTED_ADJ_PARAM, adjParam.name)
+                .apply()
+        }
+    }
+
+    fun exitEditor() {
+        flushAutoSaveNow()
+        saveEditorSession(null)
+    }
+
+    fun restoreActiveEditorIfNeeded(onRestoreFailed: () -> Unit = {}) {
+        val current = _editorState.value
+        val working = current.workingBitmap
+        val hasValidBitmaps = working != null &&
+            !working.isRecycled &&
+            current.originalBitmap?.isRecycled != true &&
+            current.gradedPreviewBitmap?.isRecycled != true
+        if (hasValidBitmaps || current.isBusy) return
+        if (restoreSessionJob?.isActive == true) return
+
+        val savedId = current.activeProjectId
+            ?: savedStateHandle.get<String>(KEY_ACTIVE_PROJECT_ID)
+            ?: editorSessionPrefs.getString(KEY_ACTIVE_PROJECT_ID, null)
+        if (savedId.isNullOrBlank()) {
+            onRestoreFailed()
+            return
+        }
+
+        val tabName = savedStateHandle.get<String>(KEY_ACTIVE_TOOL_TAB)
+            ?: editorSessionPrefs.getString(KEY_ACTIVE_TOOL_TAB, null)
+        val restoredTab = EditorToolTab.entries.firstOrNull { it.name == tabName } ?: EditorToolTab.ADJUST
+
+        val adjName = savedStateHandle.get<String>(KEY_SELECTED_ADJ_PARAM)
+            ?: editorSessionPrefs.getString(KEY_SELECTED_ADJ_PARAM, null)
+        val restoredAdj = AdjustmentParam.entries.firstOrNull { it.name == adjName } ?: AdjustmentParam.EXPOSURE
+
+        restoreSessionJob = viewModelScope.launch {
+            _editorState.update { it.copy(isBusy = true) }
+            val project = withContext(Dispatchers.IO) {
+                projectsStorage.loadProjects().firstOrNull { it.id == savedId }
+            }
+            if (project != null) {
+                openProjectInEditor(project, initialTab = restoredTab) {
+                    _editorState.update { it.copy(selectedAdjParam = restoredAdj) }
+                }
+            } else {
+                saveEditorSession(null)
+                _editorState.update { it.copy(isBusy = false) }
+                onRestoreFailed()
+            }
         }
     }
 
@@ -567,6 +649,11 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             isBusy = false
         )
 
+        saveEditorSession(
+            projectId = project.id,
+            tab = initialTab,
+            adjParam = _editorState.value.selectedAdjParam
+        )
         resetHistoryTimeline(currentSnapshot())
 
         val thumbs = withContext(Dispatchers.Default) {
@@ -593,69 +680,72 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun performAutoSave(markExported: Boolean = false) {
-        val state = _editorState.value
-        val projectId = state.activeProjectId ?: return
-        val working = state.workingBitmap ?: return
+        autoSaveMutex.withLock {
+            val state = _editorState.value
+            val projectId = state.activeProjectId ?: return
+            val working = state.workingBitmap ?: return
+            if (working.isRecycled) return
 
-        val editState = ProjectEditState(
-            appliedCrops = state.appliedCrops,
-            adjustments = state.adjustments,
-            whiteBalance = state.whiteBalance,
-            curves = state.curves,
-            hsl = state.hsl,
-            effects = state.effects,
-            retouch = state.retouch,
-            selectiveMasks = state.selectiveMasks,
-            bgRemoval = state.bgRemoval,
-            objectRemovals = state.objectRemovals,
-            filterId = state.activeFilterId,
-            filterIntensity = state.filterIntensity,
-            strokes = state.strokes,
-            textLayers = state.textLayers,
-            stickerLayers = state.stickerLayers,
-            frameConfig = state.frameConfig
-        )
-
-        val activeObjectRemovals = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size }
-        val updatedList = withContext(Dispatchers.IO + NonCancellable) {
-            val scaled = ImageProcessor.scaleDownIfNeeded(working, 540)
-            val previewComposite = ImageProcessor.renderFinalComposite(
-                context = appContext,
-                source = scaled,
+            val editState = ProjectEditState(
+                appliedCrops = state.appliedCrops,
                 adjustments = state.adjustments,
-                filterId = state.activeFilterId,
-                filterIntensity = state.filterIntensity,
-                strokes = state.strokes,
-                textLayers = state.textLayers,
-                stickerLayers = state.stickerLayers,
-                frameConfig = state.frameConfig,
-                addWatermark = false,
                 whiteBalance = state.whiteBalance,
                 curves = state.curves,
                 hsl = state.hsl,
                 effects = state.effects,
                 retouch = state.retouch,
                 selectiveMasks = state.selectiveMasks,
-                bgMask = cachedBgMask,
                 bgRemoval = state.bgRemoval,
-                objectRemovals = activeObjectRemovals
+                objectRemovals = state.objectRemovals,
+                filterId = state.activeFilterId,
+                filterIntensity = state.filterIntensity,
+                strokes = state.strokes,
+                textLayers = state.textLayers,
+                stickerLayers = state.stickerLayers,
+                frameConfig = state.frameConfig
             )
-            if (scaled !== working && !scaled.isRecycled) {
-                scaled.recycle()
+
+            val activeObjectRemovals = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size }
+            val updatedList = withContext(Dispatchers.IO + NonCancellable) {
+                val scaled = ImageProcessor.scaleDownIfNeeded(working, 540)
+                val previewComposite = ImageProcessor.renderFinalComposite(
+                    context = appContext,
+                    source = scaled,
+                    adjustments = state.adjustments,
+                    filterId = state.activeFilterId,
+                    filterIntensity = state.filterIntensity,
+                    strokes = state.strokes,
+                    textLayers = state.textLayers,
+                    stickerLayers = state.stickerLayers,
+                    frameConfig = state.frameConfig,
+                    addWatermark = false,
+                    whiteBalance = state.whiteBalance,
+                    curves = state.curves,
+                    hsl = state.hsl,
+                    effects = state.effects,
+                    retouch = state.retouch,
+                    selectiveMasks = state.selectiveMasks,
+                    bgMask = cachedBgMask,
+                    bgRemoval = state.bgRemoval,
+                    objectRemovals = activeObjectRemovals
+                )
+                if (scaled !== working && !scaled.isRecycled) {
+                    scaled.recycle()
+                }
+                val savedList = projectsStorage.saveProjectStateAndPreview(
+                    projectId = projectId,
+                    editState = editState,
+                    renderedPreviewBitmap = previewComposite,
+                    markExported = markExported
+                )
+                if (previewComposite !== working && previewComposite !== scaled && !previewComposite.isRecycled) {
+                    previewComposite.recycle()
+                }
+                savedList
             }
-            val savedList = projectsStorage.saveProjectStateAndPreview(
-                projectId = projectId,
-                editState = editState,
-                renderedPreviewBitmap = previewComposite,
-                markExported = markExported
-            )
-            if (previewComposite !== working && !previewComposite.isRecycled) {
-                previewComposite.recycle()
-            }
-            savedList
+            _projects.value = updatedList
+            _editorState.update { it.copy(lastAutoSavedMillis = System.currentTimeMillis()) }
         }
-        _projects.value = updatedList
-        _editorState.update { it.copy(lastAutoSavedMillis = System.currentTimeMillis()) }
     }
 
     private fun scheduleGradedPreviewRender(debounceMs: Long = 16L) {
@@ -869,6 +959,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 selectedStickerId = if (tab == EditorToolTab.STICKERS) it.selectedStickerId else null
             )
         }
+        saveEditorSession(_editorState.value.activeProjectId, tab, _editorState.value.selectedAdjParam)
     }
 
     fun toggleCompareMode() {
@@ -898,6 +989,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
     // --- Adjustments ---
     fun selectAdjustmentParam(param: AdjustmentParam) {
         _editorState.update { it.copy(selectedAdjParam = param) }
+        saveEditorSession(_editorState.value.activeProjectId, _editorState.value.activeToolTab, param)
     }
 
     fun updateAdjustmentValue(param: AdjustmentParam, value: Float) {
@@ -959,6 +1051,24 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         pushHistoryStep("Restablecer ${param.label}", "Reset ${param.name.lowercase()}")
+        scheduleAutoSave()
+    }
+
+    fun resetAllAdjustments() {
+        val current = _editorState.value
+        if (!current.adjustments.hasChanges && !current.whiteBalance.hasChanges && !current.isSamplingNeutral) {
+            return
+        }
+        pendingContinuousLabels = null
+        _editorState.update {
+            it.copy(
+                adjustments = AdjustmentsState(),
+                whiteBalance = WhiteBalanceState(),
+                isSamplingNeutral = false,
+                statusMessage = if (appLanguage.value == "en") "Adjustments reset" else "Ajustes restablecidos"
+            )
+        }
+        pushHistoryStep("Restablecer ajustes", "Reset adjustments")
         scheduleAutoSave()
     }
 
@@ -1903,6 +2013,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             _projects.value = updated
             if (_editorState.value.activeProjectId == projectId) {
                 _editorState.update { it.copy(activeProjectId = null) }
+                saveEditorSession(null)
             }
         }
     }

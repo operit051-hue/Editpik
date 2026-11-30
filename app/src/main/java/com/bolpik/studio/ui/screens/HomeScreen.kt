@@ -49,14 +49,12 @@ import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LayersClear
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -124,11 +122,9 @@ private data class QuickToolCard(
 
 @Composable
 fun HomeScreen(
-    darkroomMode: Boolean,
     appLanguage: String,
     projects: List<BolpikProject>,
     onOpenDrawer: () -> Unit,
-    onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
     onOpenUriInEditor: (Uri, EditorToolTab) -> Unit,
     onOpenProjectInEditor: (BolpikProject, EditorToolTab) -> Unit,
@@ -300,51 +296,31 @@ fun HomeScreen(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // English / Spanish Language Switcher Button
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleLanguage)
+                            .testTag("language_toggle_button")
                     ) {
-                        // English / Spanish Language Switcher Button
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleLanguage)
-                                .testTag("language_toggle_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Language,
-                                    contentDescription = strings.languageLabel,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (appLanguage == "es") "ES" else "EN",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onToggleTheme,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .testTag("theme_toggle_button")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (darkroomMode) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                contentDescription = strings.darkroomMode,
-                                tint = MaterialTheme.colorScheme.primary
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = strings.languageLabel,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (appLanguage == "es") "ES" else "EN",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

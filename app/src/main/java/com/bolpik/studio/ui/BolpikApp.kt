@@ -24,19 +24,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.outlined.FilterVintage
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
@@ -59,8 +59,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -137,7 +135,6 @@ private val topLevelDestinations = listOf(
 @Composable
 fun BolpikApp(
     viewModel: BolpikViewModel,
-    darkroomMode: Boolean,
     appLanguage: String
 ) {
     val strings = if (appLanguage == "en") EnglishStrings else SpanishStrings
@@ -300,30 +297,7 @@ fun BolpikApp(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (darkroomMode) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(strings.darkroomMode, style = MaterialTheme.typography.titleSmall)
-                        }
-                        Switch(
-                            checked = darkroomMode,
-                            onCheckedChange = { viewModel.toggleDarkroomMode() },
-                            colors = SwitchDefaults.colors(checkedTrackColor = BolpikGreenDark)
-                        )
-                    }
+                    Spacer(Modifier.height(6.dp))
 
                     NavigationDrawerItem(
                         selected = false,
@@ -356,7 +330,7 @@ fun BolpikApp(
                         Row(modifier = Modifier.fillMaxSize()) {
                             if (showChrome && useNavRail) {
                                 NavigationRail(
-                                    containerColor = MaterialTheme.colorScheme.surface
+                                    containerColor = Color.Black
                                 ) {
                                     Column(
                                         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -400,11 +374,9 @@ fun BolpikApp(
                             ) {
                                 composable(BolpikRoutes.HOME) {
                                     HomeScreen(
-                                        darkroomMode = darkroomMode,
                                         appLanguage = appLanguage,
                                         projects = projects,
                                         onOpenDrawer = { scope.launch { drawerState.open() } },
-                                        onToggleTheme = viewModel::toggleDarkroomMode,
                                         onToggleLanguage = viewModel::toggleLanguage,
                                         onOpenUriInEditor = { uri, tab ->
                                             viewModel.openUriInEditor(uri, initialTab = tab) {
@@ -474,7 +446,7 @@ fun BolpikApp(
                                         state = editorState,
                                         viewModel = viewModel,
                                         onBack = {
-                                            viewModel.flushAutoSaveNow()
+                                            viewModel.exitEditor()
                                             navController.popBackStack()
                                         },
                                         onExportClick = {
@@ -491,6 +463,7 @@ fun BolpikApp(
                                         viewModel = viewModel,
                                         onBack = { navController.popBackStack() },
                                         onDoneToGallery = {
+                                            viewModel.exitEditor()
                                             navController.popBackStack(BolpikRoutes.HOME, inclusive = false)
                                             navigateTopLevel(BolpikRoutes.PROJECTS)
                                         }
@@ -498,6 +471,15 @@ fun BolpikApp(
                                 }
                             }
                         }
+
+                        // Pure black system navigation bar backing for edge-to-edge devices
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                                .background(Color.Black)
+                        )
 
                         // Floating Capsule Navigation Dock on Compact Screens
                         if (showChrome && !useNavRail) {
@@ -543,10 +525,10 @@ private fun FloatingBolpikNavDock(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        color = Color.Black,
         shape = CircleShape,
         shadowElevation = 10.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        border = BorderStroke(1.dp, Color(0xFF1F2B24)),
         modifier = modifier.widthIn(max = 440.dp)
     ) {
         Row(

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -76,9 +78,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,8 +129,26 @@ fun EditorScreen(
 ) {
     BackHandler { onBack() }
 
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeRevision by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(state.workingBitmap, state.isBusy) {
+        val bmp = state.workingBitmap
+        if ((bmp == null || bmp.isRecycled) && !state.isBusy) {
+            viewModel.restoreActiveEditorIfNeeded(onRestoreFailed = onBack)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeRevision++
+                viewModel.restoreActiveEditorIfNeeded(onRestoreFailed = onBack)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.flushAutoSaveNow()
         }
     }
@@ -189,7 +213,8 @@ fun EditorScreen(
                         ) {
                             EditorCanvasStage(
                                 state = state,
-                                viewModel = viewModel
+                                viewModel = viewModel,
+                                resumeRevision = resumeRevision
                             )
                         }
                     }
@@ -247,7 +272,8 @@ fun EditorScreen(
                     ) {
                         EditorCanvasStage(
                             state = state,
-                            viewModel = viewModel
+                            viewModel = viewModel,
+                            resumeRevision = resumeRevision
                         )
                     }
 
@@ -259,9 +285,7 @@ fun EditorScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             if (state.activeToolTab == EditorToolTab.ADJUST) {
                                 AnimatedVisibility(visible = !panelCollapsed) {
@@ -270,7 +294,7 @@ fun EditorScreen(
                                         onSelectParam = viewModel::selectAdjustmentParam,
                                         onValueChange = viewModel::updateAdjustmentValue,
                                         onValueChangeFinished = viewModel::commitContinuousEdit,
-                                        onResetParam = viewModel::resetCurrentAdjustmentParam,
+                                        onResetAll = viewModel::resetAllAdjustments,
                                         onToggleNeutralPicker = viewModel::toggleNeutralPicker,
                                         onCollapsePanel = { panelCollapsed = true }
                                     )
@@ -354,6 +378,12 @@ fun EditorScreen(
                                     }
                                 }
                             }
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                                    .background(Color.Black)
+                            )
                         }
                     }
                 }
@@ -648,11 +678,13 @@ private fun EditorFloatingTopBar(
 @Composable
 private fun EditorCanvasStage(
     state: EditorUiState,
-    viewModel: BolpikViewModel
+    viewModel: BolpikViewModel,
+    resumeRevision: Int
 ) {
     val strings = LocalBolpikStrings.current
     Box(modifier = Modifier.fillMaxSize()) {
-        if (state.workingBitmap != null) {
+        val working = state.workingBitmap
+        if (working != null && !working.isRecycled) {
             EditorCanvas(
                 state = state,
                 onSplitPositionChange = viewModel::updateSplitPosition,
@@ -669,7 +701,8 @@ private fun EditorCanvasStage(
                 },
                 onCommitMaskGeometry = viewModel::commitContinuousEdit,
                 onMaskBrushStroke = viewModel::addMaskBrushStroke,
-                onObjectMaskStroke = viewModel::addObjectMaskStroke
+                onObjectMaskStroke = viewModel::addObjectMaskStroke,
+                resumeRevision = resumeRevision
             )
         }
 
@@ -731,7 +764,7 @@ private fun ActiveToolDeckContent(
             onSelectParam = viewModel::selectAdjustmentParam,
             onValueChange = viewModel::updateAdjustmentValue,
             onValueChangeFinished = viewModel::commitContinuousEdit,
-            onResetParam = viewModel::resetCurrentAdjustmentParam,
+            onResetAll = viewModel::resetAllAdjustments,
             onToggleNeutralPicker = viewModel::toggleNeutralPicker,
             onCollapsePanel = onCollapsePanel
         )

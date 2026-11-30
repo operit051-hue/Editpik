@@ -112,11 +112,13 @@ fun EditorCanvas(
     onCommitMaskGeometry: () -> Unit = {},
     onMaskBrushStroke: (List<NormPoint>) -> Unit = {},
     onObjectMaskStroke: (List<NormPoint>) -> Unit = {},
+    resumeRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val workingBmp = state.workingBitmap ?: return
     val bmp = state.gradedPreviewBitmap ?: workingBmp
     val origBmp = state.originalBitmap ?: workingBmp
+    if (workingBmp.isRecycled || bmp.isRecycled || origBmp.isRecycled) return
 
     val colorMatrixArray = remember(
         state.adjustments,
@@ -290,8 +292,8 @@ fun EditorCanvas(
                     )
                     .clip(contentClipShape)
             ) {
-                val workingImageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                val originalImageBitmap = remember(origBmp) { origBmp.asImageBitmap() }
+                val workingImageBitmap = remember(bmp, resumeRevision) { bmp.asImageBitmap() }
+                val originalImageBitmap = remember(origBmp, resumeRevision) { origBmp.asImageBitmap() }
                 val hasAlphaCutout = state.bgRemoval.enabled || bmp.hasAlpha()
                 val previewVignette = max(state.adjustments.vignette, state.effects.vignette)
 

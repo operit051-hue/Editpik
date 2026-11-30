@@ -72,7 +72,7 @@ fun BolpikTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) BolpikDarkColorScheme else BolpikLightColorScheme
+    val colorScheme = BolpikDarkColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,

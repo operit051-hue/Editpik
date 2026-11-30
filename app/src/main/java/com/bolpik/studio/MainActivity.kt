@@ -1,7 +1,9 @@
 package com.bolpik.studio
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
@@ -18,16 +20,18 @@ import com.bolpik.studio.viewmodel.BolpikViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.BLACK)
+        )
         setContent {
             val viewModel: BolpikViewModel = viewModel()
-            val darkroomMode by viewModel.darkroomMode.collectAsStateWithLifecycle()
             val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
 
             DisposableEffect(lifecycleOwner, viewModel) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                    if (event == Lifecycle.Event.ON_STOP) {
                         viewModel.flushAutoSaveNow()
                     }
                 }
@@ -37,10 +41,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BolpikTheme(darkTheme = darkroomMode) {
+            BolpikTheme(darkTheme = true) {
                 BolpikApp(
                     viewModel = viewModel,
-                    darkroomMode = darkroomMode,
                     appLanguage = appLanguage
                 )
             }

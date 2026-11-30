@@ -630,6 +630,69 @@ class ExampleRobolectricTest {
         }
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(vm.editorState.value.whiteBalance.temperature < 0f)
+
+        // Resetting all adjustments clears exposure, contrast, temperature, tint, and neutralPoint together
+        vm.updateAdjustmentValue(AdjustmentParam.EXPOSURE, 42f)
+        vm.updateAdjustmentValue(AdjustmentParam.CONTRAST, -25f)
+        vm.resetAllAdjustments()
+        val afterResetAll = vm.editorState.value
+        assertFalse(afterResetAll.adjustments.hasChanges)
+        assertFalse(afterResetAll.whiteBalance.hasChanges)
+        assertFalse(afterResetAll.isSamplingNeutral)
+        assertEquals(0f, afterResetAll.adjustments.exposure, 0.01f)
+        assertEquals(0f, afterResetAll.adjustments.contrast, 0.01f)
+        assertEquals(0f, afterResetAll.whiteBalance.temperature, 0.01f)
+        assertEquals(0f, afterResetAll.whiteBalance.tint, 0.01f)
+        assertNull(afterResetAll.whiteBalance.neutralPoint)
+    }
+
+    @Test
+    fun `editor session restores active project after ViewModel recreation and clears on exit`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val storage = ProjectsStorage(app)
+        val bmp = createSolidBitmap(60, 45, Color.rgb(30, 180, 120))
+        val project = storage.createProject("ResumeTest", storage.computeBitmapSignature(bmp), bmp)
+
+        val vm1 = BolpikViewModel(app)
+        assertTrue(vm1.darkroomMode.value)
+        vm1.openProjectInEditor(project)
+        val openDeadline = System.currentTimeMillis() + 3000L
+        while (vm1.editorState.value.workingBitmap == null && System.currentTimeMillis() < openDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(vm1.editorState.value.workingBitmap)
+
+        vm1.selectAdjustmentParam(AdjustmentParam.CONTRAST)
+        vm1.updateAdjustmentValue(AdjustmentParam.CONTRAST, 30f)
+        vm1.flushAutoSaveNow()
+        Thread.sleep(150)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Simulate Activity/process recreation with a brand-new BolpikViewModel instance
+        val vm2 = BolpikViewModel(app)
+        assertNull(vm2.editorState.value.workingBitmap)
+        vm2.restoreActiveEditorIfNeeded()
+        val restoreDeadline = System.currentTimeMillis() + 3000L
+        while (vm2.editorState.value.workingBitmap == null && System.currentTimeMillis() < restoreDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull(vm2.editorState.value.workingBitmap)
+        assertFalse(vm2.editorState.value.workingBitmap!!.isRecycled)
+        assertEquals(project.id, vm2.editorState.value.activeProjectId)
+        assertEquals(30f, vm2.editorState.value.adjustments.contrast, 0.01f)
+
+        // Exiting the editor clears the saved session so a future ViewModel won't auto-reopen it
+        vm2.exitEditor()
+        val vm3 = BolpikViewModel(app)
+        var failedCalled = false
+        vm3.restoreActiveEditorIfNeeded(onRestoreFailed = { failedCalled = true })
+        assertTrue(failedCalled)
+        assertNull(vm3.editorState.value.workingBitmap)
     }
 }
 
