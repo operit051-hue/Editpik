@@ -149,44 +149,26 @@ fun AdjustmentsDeck(
     val param = state.selectedAdjParam
     val paramLabel = adjLabel(param, isEn)
     val currentValue = adjustmentValueFor(state, param)
+    val rounded = currentValue.roundToInt()
+    val formatted = if (rounded > 0) "+$rounded" else "$rounded"
 
     val greenAccent = Color(0xFF19E68C)
     val textMain = Color(0xFFE8F0EB)
     val chipBorder = Color(0xFF283A30)
-    val circleBtnBg = Color(0xFF1B2821)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Fila 1: Cuentagotas (36dp) + LazyRow chips (34dp) + Flecha ocultar panel (36dp)
+        // Fila 1 (40 dp): LazyRow de chips + flecha ocultar panel
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .height(40.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onToggleNeutralPicker,
-                modifier = Modifier
-                    .size(36.dp)
-                    .border(1.5.dp, greenAccent, CircleShape)
-                    .clip(CircleShape)
-                    .background(if (state.isSamplingNeutral) greenAccent else Color.Transparent)
-                    .testTag("wb_neutral_picker_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Colorize,
-                    contentDescription = if (isEn) "Neutral color picker" else "Cuentagotas balance de blancos",
-                    tint = if (state.isSamplingNeutral) Color(0xFF0B110E) else greenAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(Modifier.width(8.dp))
-
             LazyRow(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -247,34 +229,79 @@ fun AdjustmentsDeck(
             }
         }
 
-        // Fila 2: Botón − (36dp) + Slider + Botón + (36dp) + Valor (13sp mono) + Restablecer
+        // Fila 2 (32 dp): Título del ajuste activo + cuentagotas + restablecer + valor
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .height(32.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = {
-                    onValueChange(param, (currentValue - 2f).coerceIn(param.min, param.max))
-                    onValueChangeFinished()
-                },
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(circleBtnBg)
-                    .testTag("adj_decrement_button")
+            Text(
+                text = paramLabel,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+                color = textMain,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    Icons.Filled.Remove,
-                    contentDescription = if (isEn) "Decrease $paramLabel" else "Reducir $paramLabel",
-                    tint = textMain,
-                    modifier = Modifier.size(18.dp)
+                IconButton(
+                    onClick = onToggleNeutralPicker,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (state.isSamplingNeutral) greenAccent else Color.Transparent)
+                        .testTag("wb_neutral_picker_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Colorize,
+                        contentDescription = if (isEn) "Neutral color picker" else "Cuentagotas balance de blancos",
+                        tint = if (state.isSamplingNeutral) Color(0xFF0B110E) else greenAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onResetParam,
+                    enabled = rounded != 0,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("adj_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = if (isEn) "Reset $paramLabel" else "Restablecer $paramLabel",
+                        tint = if (rounded != 0) greenAccent else textMain.copy(alpha = 0.32f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Text(
+                    text = formatted,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (rounded != 0) greenAccent else textMain.copy(alpha = 0.65f),
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(38.dp)
                 )
             }
+        }
 
-            Spacer(Modifier.width(6.dp))
-
+        // Fila 3 (36 dp): Slider a todo el ancho, sin botones - ni +
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp),
+            contentAlignment = Alignment.Center
+        ) {
             BolpikThinSlider(
                 value = currentValue,
                 onValueChange = { onValueChange(param, it) },
@@ -284,63 +311,10 @@ fun AdjustmentsDeck(
                 inactiveColor = chipBorder,
                 thumbColor = Color.White,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
+                    .height(36.dp)
                     .testTag("adjustment_slider")
             )
-
-            Spacer(Modifier.width(6.dp))
-
-            IconButton(
-                onClick = {
-                    onValueChange(param, (currentValue + 2f).coerceIn(param.min, param.max))
-                    onValueChangeFinished()
-                },
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(circleBtnBg)
-                    .testTag("adj_increment_button")
-            ) {
-                Icon(
-                    Icons.Filled.Add,
-                    contentDescription = if (isEn) "Increase $paramLabel" else "Aumentar $paramLabel",
-                    tint = textMain,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            val rounded = currentValue.roundToInt()
-            val formatted = if (rounded > 0) "+$rounded" else "$rounded"
-            Text(
-                text = formatted,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (rounded != 0) greenAccent else textMain.copy(alpha = 0.65f),
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.width(38.dp)
-            )
-
-            Spacer(Modifier.width(2.dp))
-
-            IconButton(
-                onClick = onResetParam,
-                enabled = rounded != 0,
-                modifier = Modifier
-                    .size(36.dp)
-                    .testTag("adj_reset_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = if (isEn) "Reset $paramLabel" else "Restablecer $paramLabel",
-                    tint = if (rounded != 0) greenAccent else textMain.copy(alpha = 0.32f),
-                    modifier = Modifier.size(18.dp)
-                )
-            }
         }
     }
 }
