@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -74,6 +76,7 @@ import com.bolpik.studio.model.FrameStyle
 import com.bolpik.studio.model.MaskBrushStroke
 import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.ObjectMaskStroke
 import com.bolpik.studio.model.SelectiveMaskLayer
 import com.bolpik.studio.model.StickerKind
 import com.bolpik.studio.model.StickerLayer
@@ -108,6 +111,7 @@ fun EditorCanvas(
     onUpdateMaskGeometry: ((SelectiveMaskLayer) -> SelectiveMaskLayer) -> Unit = {},
     onCommitMaskGeometry: () -> Unit = {},
     onMaskBrushStroke: (List<NormPoint>) -> Unit = {},
+    onObjectMaskStroke: (List<NormPoint>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val workingBmp = state.workingBitmap ?: return
@@ -141,7 +145,7 @@ fun EditorCanvas(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
-            .background(Color(0xFF0A0A0E))
+            .background(Color(0xFF0B110E))
             .testTag("editor_canvas_container"),
         contentAlignment = Alignment.Center
     ) {
@@ -149,7 +153,7 @@ fun EditorCanvas(
         val availW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val availH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        val padPx = with(density) { 16.dp.toPx() }
+        val padPx = with(density) { 10.dp.toPx() }
         val maxDrawW = (availW - padPx * 2).coerceAtLeast(100f)
         val maxDrawH = (availH - padPx * 2).coerceAtLeast(100f)
 
@@ -183,9 +187,14 @@ fun EditorCanvas(
             Color(state.frameConfig.colorArgb)
         }
 
+        val isObjectRemovalActive = state.activeToolTab == EditorToolTab.REMOVE_BG &&
+            state.isObjectRemovalMode &&
+            !state.isComparing
+
         val allowCanvasZoom = state.activeToolTab != EditorToolTab.CROP &&
             state.activeToolTab != EditorToolTab.DRAW &&
             state.activeToolTab != EditorToolTab.MASKS &&
+            !isObjectRemovalActive &&
             !state.isComparing &&
             !state.isSamplingNeutral
 
@@ -494,8 +503,18 @@ fun EditorCanvas(
                     )
                 }
 
+                // Object Removal Interactive Mask Overlay
+                if (isObjectRemovalActive) {
+                    ObjectRemovalOverlayCanvas(
+                        strokes = state.pendingObjectMaskStrokes,
+                        brushSizeNorm = state.objectBrushSizeNorm,
+                        isErasing = state.isObjectBrushErasing,
+                        onStrokeCompleted = onObjectMaskStroke
+                    )
+                }
+
                 // Sticker & Text Interactive Overlays
-                if (!state.isComparing && state.activeToolTab != EditorToolTab.CROP && state.activeToolTab != EditorToolTab.MASKS) {
+                if (!state.isComparing && state.activeToolTab != EditorToolTab.CROP && state.activeToolTab != EditorToolTab.MASKS && !isObjectRemovalActive) {
                     val baseMinDp = with(density) { min(fitW, fitH).toDp() }
                     state.stickerLayers.forEach { sticker ->
                         val isSelected = state.selectedStickerId == sticker.id
@@ -619,21 +638,21 @@ fun EditorCanvas(
             }
         }
 
-        // Neutral sampling instruction pill at bottom center of canvas
+        // Neutral sampling instruction pill at top center of canvas
         if (state.isSamplingNeutral) {
             val isEn = LocalBolpikStrings.current.navHome == "Home"
             Surface(
-                color = Color(0xD90E1813),
+                color = Color(0xE6121B16),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, BolpikGreen.copy(alpha = 0.7f)),
+                border = BorderStroke(1.dp, Color(0xFF19E68C).copy(alpha = 0.75f)),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
             ) {
                 Text(
                     text = if (isEn) "Tap a gray or white zone for White Balance" else "Toca una zona gris o blanca para calibrar",
                     style = MaterialTheme.typography.labelSmall,
-                    color = BolpikGreen,
+                    color = Color(0xFF19E68C),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
@@ -847,6 +866,155 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMaskBrushStroke
             cap = StrokeCap.Round,
             join = StrokeJoin.Round
         )
+    )
+}
+
+@Composable
+private fun ObjectRemovalOverlayCanvas(
+    strokes: List<ObjectMaskStroke>,
+    brushSizeNorm: Float,
+    isErasing: Boolean,
+    onStrokeCompleted: (List<NormPoint>) -> Unit
+) {
+    val activePoints = remember { mutableStateListOf<NormPoint>() }
+    var pointerPos by remember { mutableStateOf<Offset?>(null) }
+    val currentOnStrokeCompleted by rememberUpdatedState(onStrokeCompleted)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(brushSizeNorm, isErasing) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    activePoints.clear()
+                    activePoints.add(
+                        NormPoint(
+                            (down.position.x / w).coerceIn(0f, 1f),
+                            (down.position.y / h).coerceIn(0f, 1f)
+                        )
+                    )
+                    pointerPos = down.position
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            break
+                        }
+                        change.consume()
+                        pointerPos = change.position
+                        activePoints.add(
+                            NormPoint(
+                                (change.position.x / w).coerceIn(0f, 1f),
+                                (change.position.y / h).coerceIn(0f, 1f)
+                            )
+                        )
+                    }
+                    pointerPos = null
+                    if (activePoints.isNotEmpty()) {
+                        currentOnStrokeCompleted(activePoints.toList())
+                    }
+                    activePoints.clear()
+                }
+            }
+            .testTag("object_removal_overlay_canvas")
+    ) {
+        // Uniform translucent crimson mask using Offscreen compositing so overlapping strokes stay even
+        // and eraser strokes punch clean transparent holes in the mask
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    alpha = 0.50f,
+                    compositingStrategy = CompositingStrategy.Offscreen
+                )
+        ) {
+            val w = size.width
+            val h = size.height
+            val baseMin = min(w, h)
+            val allStrokes = if (activePoints.isNotEmpty()) {
+                strokes + ObjectMaskStroke(
+                    points = activePoints.toList(),
+                    sizeNorm = brushSizeNorm,
+                    isEraser = isErasing
+                )
+            } else strokes
+
+            allStrokes.forEach { stroke ->
+                drawObjectMaskStroke(stroke, baseMin, w, h)
+            }
+        }
+
+        // Live brush cursor ring while painting or erasing
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pos = pointerPos ?: return@Canvas
+            val baseMin = min(size.width, size.height)
+            val radius = (baseMin * brushSizeNorm * 0.5f).coerceAtLeast(4f)
+            drawCircle(
+                color = if (isErasing) Color.White else Color(0xFFFF4D5E),
+                radius = radius,
+                center = pos,
+                style = Stroke(width = 2.dp.toPx())
+            )
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.45f),
+                radius = (radius + 1.5.dp.toPx()),
+                center = pos,
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawObjectMaskStroke(
+    stroke: ObjectMaskStroke,
+    baseMin: Float,
+    w: Float,
+    h: Float
+) {
+    if (stroke.points.isEmpty()) return
+    val strokePx = (baseMin * stroke.sizeNorm).coerceAtLeast(8f)
+    val blend = if (stroke.isEraser) BlendMode.Clear else BlendMode.SrcOver
+    val color = if (stroke.isEraser) Color.Transparent else Color(0xFFFF4D5E)
+
+    if (stroke.points.size == 1) {
+        val pt = stroke.points.first()
+        drawCircle(
+            color = color,
+            radius = strokePx * 0.5f,
+            center = Offset(pt.x * w, pt.y * h),
+            blendMode = blend
+        )
+        return
+    }
+
+    val path = Path().apply {
+        val first = stroke.points.first()
+        moveTo(first.x * w, first.y * h)
+        for (i in 1 until stroke.points.size) {
+            val prev = stroke.points[i - 1]
+            val curr = stroke.points[i]
+            quadraticTo(
+                prev.x * w,
+                prev.y * h,
+                ((prev.x + curr.x) * 0.5f) * w,
+                ((prev.y + curr.y) * 0.5f) * h
+            )
+        }
+        val last = stroke.points.last()
+        lineTo(last.x * w, last.y * h)
+    }
+    drawPath(
+        path = path,
+        color = color,
+        style = Stroke(
+            width = strokePx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        ),
+        blendMode = blend
     )
 }
 

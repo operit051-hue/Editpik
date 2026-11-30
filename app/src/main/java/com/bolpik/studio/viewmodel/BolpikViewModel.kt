@@ -10,6 +10,7 @@ import com.bolpik.studio.data.PresetsCatalog
 import com.bolpik.studio.data.ProjectsStorage
 import com.bolpik.studio.engine.BackgroundRemover
 import com.bolpik.studio.engine.ImageProcessor
+import com.bolpik.studio.engine.ObjectInpainter
 import com.bolpik.studio.engine.PixelEffectsEngine
 import com.bolpik.studio.engine.SubjectConfidenceMask
 import com.bolpik.studio.model.AdjustmentParam
@@ -41,6 +42,8 @@ import com.bolpik.studio.model.LightLeakStyle
 import com.bolpik.studio.model.MaskBrushStroke
 import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.ObjectMaskStroke
+import com.bolpik.studio.model.ObjectRemovalOperation
 import com.bolpik.studio.model.PresetRecipe
 import com.bolpik.studio.model.ProjectEditState
 import com.bolpik.studio.model.RetouchState
@@ -97,6 +100,12 @@ data class EditorUiState(
     val bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
     val hasBgMask: Boolean = false,
     val isRemovingBackground: Boolean = false,
+    val isObjectRemovalMode: Boolean = false,
+    val objectRemovals: List<ObjectRemovalOperation> = emptyList(),
+    val pendingObjectMaskStrokes: List<ObjectMaskStroke> = emptyList(),
+    val objectBrushSizeNorm: Float = 0.055f,
+    val isObjectBrushErasing: Boolean = false,
+    val isRemovingObject: Boolean = false,
     val activeFilterId: String = "original",
     val filterIntensity: Float = 1f,
     val filterThumbnails: Map<String, Bitmap> = emptyMap(),
@@ -354,12 +363,11 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 val origPreview = ImageProcessor.scaleDownIfNeeded(origFull, 1280)
                 val editState = projectsStorage.loadEditState(project.id)
                 val mask = projectsStorage.loadBgMask(project.id)
-                var workingPreview = origPreview
-                editState.appliedCrops.forEach { step ->
-                    val next = ImageProcessor.applyCropAndTransform(workingPreview, step.cropRect, step.transform)
-                    if (workingPreview !== origPreview && !workingPreview.isRecycled) workingPreview.recycle()
-                    workingPreview = next
-                }
+                val (workingPreview, _) = ImageProcessor.applyCropsWithObjectRemovals(
+                    source = origPreview,
+                    appliedCrops = editState.appliedCrops,
+                    objectRemovals = editState.objectRemovals
+                )
                 if (origFull !== origPreview && !origFull.isRecycled) origFull.recycle()
                 LoadedProjectBundle(origPreview, workingPreview, editState, mask, project.width, project.height)
             }
@@ -411,12 +419,11 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 val origPreview = ImageProcessor.scaleDownIfNeeded(origFull, 1280)
                 val editState = projectsStorage.loadEditState(existing.id)
                 val mask = projectsStorage.loadBgMask(existing.id)
-                var workingPreview = origPreview
-                editState.appliedCrops.forEach { step ->
-                    val next = ImageProcessor.applyCropAndTransform(workingPreview, step.cropRect, step.transform)
-                    if (workingPreview !== origPreview && !workingPreview.isRecycled) workingPreview.recycle()
-                    workingPreview = next
-                }
+                val (workingPreview, _) = ImageProcessor.applyCropsWithObjectRemovals(
+                    source = origPreview,
+                    appliedCrops = editState.appliedCrops,
+                    objectRemovals = editState.objectRemovals
+                )
                 if (origFull !== origPreview && origFull !== bitmap && !origFull.isRecycled) origFull.recycle()
                 LoadedProjectBundle(origPreview, workingPreview, editState, mask, existing.width, existing.height)
             }
@@ -501,6 +508,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         pixelRenderJob?.cancel()
         pendingContinuousLabels = null
 
+        val activeObjectRemovals = editState.objectRemovals.filter { it.cropStepIndex >= editState.appliedCrops.size }
         val initialGraded = withContext(Dispatchers.Default) {
             if (PixelEffectsEngine.hasPixelWork(
                     curves = editState.curves,
@@ -509,7 +517,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                     retouch = editState.retouch,
                     selectiveMasks = editState.selectiveMasks,
                     bgMask = cachedBgMask,
-                    bgRemoval = editState.bgRemoval
+                    bgRemoval = editState.bgRemoval,
+                    objectRemovals = activeObjectRemovals
                 )
             ) {
                 PixelEffectsEngine.processPixelPipeline(
@@ -520,7 +529,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                     retouch = editState.retouch,
                     selectiveMasks = editState.selectiveMasks,
                     bgMask = cachedBgMask,
-                    bgRemoval = editState.bgRemoval
+                    bgRemoval = editState.bgRemoval,
+                    objectRemovals = activeObjectRemovals
                 )
             } else null
         }
@@ -544,6 +554,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             selectedMaskId = editState.selectiveMasks.firstOrNull()?.id,
             bgRemoval = editState.bgRemoval,
             hasBgMask = cachedBgMask != null,
+            objectRemovals = editState.objectRemovals,
+            pendingObjectMaskStrokes = emptyList(),
             activeFilterId = editState.filterId,
             filterIntensity = editState.filterIntensity,
             strokes = editState.strokes,
@@ -595,6 +607,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             retouch = state.retouch,
             selectiveMasks = state.selectiveMasks,
             bgRemoval = state.bgRemoval,
+            objectRemovals = state.objectRemovals,
             filterId = state.activeFilterId,
             filterIntensity = state.filterIntensity,
             strokes = state.strokes,
@@ -603,6 +616,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             frameConfig = state.frameConfig
         )
 
+        val activeObjectRemovals = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size }
         val updatedList = withContext(Dispatchers.IO + NonCancellable) {
             val scaled = ImageProcessor.scaleDownIfNeeded(working, 540)
             val previewComposite = ImageProcessor.renderFinalComposite(
@@ -623,7 +637,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 retouch = state.retouch,
                 selectiveMasks = state.selectiveMasks,
                 bgMask = cachedBgMask,
-                bgRemoval = state.bgRemoval
+                bgRemoval = state.bgRemoval,
+                objectRemovals = activeObjectRemovals
             )
             if (scaled !== working && !scaled.isRecycled) {
                 scaled.recycle()
@@ -649,6 +664,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             if (debounceMs > 0L) delay(debounceMs)
             val state = _editorState.value
             val working = state.workingBitmap ?: return@launch
+            val activeObjectRemovals = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size }
             if (!PixelEffectsEngine.hasPixelWork(
                     curves = state.curves,
                     hsl = state.hsl,
@@ -656,7 +672,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                     retouch = state.retouch,
                     selectiveMasks = state.selectiveMasks,
                     bgMask = cachedBgMask,
-                    bgRemoval = state.bgRemoval
+                    bgRemoval = state.bgRemoval,
+                    objectRemovals = activeObjectRemovals
                 )
             ) {
                 _editorState.update { it.copy(gradedPreviewBitmap = null) }
@@ -671,7 +688,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                     retouch = state.retouch,
                     selectiveMasks = state.selectiveMasks,
                     bgMask = cachedBgMask,
-                    bgRemoval = state.bgRemoval
+                    bgRemoval = state.bgRemoval,
+                    objectRemovals = activeObjectRemovals
                 )
             }
             _editorState.update { it.copy(gradedPreviewBitmap = rendered) }
@@ -691,6 +709,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             retouch = s.retouch,
             selectiveMasks = s.selectiveMasks,
             bgRemoval = s.bgRemoval,
+            objectRemovals = s.objectRemovals,
+            pendingObjectMaskStrokes = s.pendingObjectMaskStrokes,
             filterId = s.activeFilterId,
             filterIntensity = s.filterIntensity,
             strokes = s.strokes,
@@ -750,6 +770,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 selectedMaskId = if (snapshot.selectiveMasks.any { m -> m.id == it.selectedMaskId }) it.selectedMaskId
                                  else snapshot.selectiveMasks.firstOrNull()?.id,
                 bgRemoval = snapshot.bgRemoval,
+                objectRemovals = snapshot.objectRemovals,
+                pendingObjectMaskStrokes = snapshot.pendingObjectMaskStrokes,
                 activeFilterId = snapshot.filterId,
                 filterIntensity = snapshot.filterIntensity,
                 strokes = snapshot.strokes,
@@ -815,6 +837,9 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 selectiveMasks = emptyList(),
                 selectedMaskId = null,
                 bgRemoval = BackgroundRemovalState(),
+                objectRemovals = emptyList(),
+                pendingObjectMaskStrokes = emptyList(),
+                isObjectBrushErasing = false,
                 activeFilterId = "original",
                 filterIntensity = 1f,
                 cropAspect = CropAspectRatio.FREE,
@@ -881,7 +906,7 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             AdjustmentParam.BRIGHTNESS -> "Brightness"
             AdjustmentParam.CONTRAST -> "Contrast"
             AdjustmentParam.SATURATION -> "Saturation"
-            AdjustmentParam.WARMTH -> "Warmth"
+            AdjustmentParam.TEMPERATURE -> "Temperature"
             AdjustmentParam.TINT -> "Tint"
             AdjustmentParam.FADE -> "Fade"
             AdjustmentParam.VIGNETTE -> "Vignette"
@@ -889,17 +914,21 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         pendingContinuousLabels = param.label to en
         _editorState.update { state ->
             val adj = state.adjustments
-            val updated = when (param) {
-                AdjustmentParam.EXPOSURE -> adj.copy(exposure = value)
-                AdjustmentParam.BRIGHTNESS -> adj.copy(brightness = value)
-                AdjustmentParam.CONTRAST -> adj.copy(contrast = value)
-                AdjustmentParam.SATURATION -> adj.copy(saturation = value)
-                AdjustmentParam.WARMTH -> adj.copy(warmth = value)
-                AdjustmentParam.TINT -> adj.copy(tint = value)
-                AdjustmentParam.FADE -> adj.copy(fade = value)
-                AdjustmentParam.VIGNETTE -> adj.copy(vignette = value)
+            val wb = state.whiteBalance
+            when (param) {
+                AdjustmentParam.EXPOSURE -> state.copy(adjustments = adj.copy(exposure = value))
+                AdjustmentParam.BRIGHTNESS -> state.copy(adjustments = adj.copy(brightness = value))
+                AdjustmentParam.CONTRAST -> state.copy(adjustments = adj.copy(contrast = value))
+                AdjustmentParam.SATURATION -> state.copy(adjustments = adj.copy(saturation = value))
+                AdjustmentParam.TEMPERATURE -> state.copy(
+                    whiteBalance = wb.copy(temperature = value.coerceIn(-100f, 100f))
+                )
+                AdjustmentParam.TINT -> state.copy(
+                    whiteBalance = wb.copy(tint = value.coerceIn(-100f, 100f))
+                )
+                AdjustmentParam.FADE -> state.copy(adjustments = adj.copy(fade = value))
+                AdjustmentParam.VIGNETTE -> state.copy(adjustments = adj.copy(vignette = value))
             }
-            state.copy(adjustments = updated)
         }
     }
 
@@ -907,17 +936,27 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         val param = _editorState.value.selectedAdjParam
         _editorState.update { state ->
             val adj = state.adjustments
-            val updated = when (param) {
-                AdjustmentParam.EXPOSURE -> adj.copy(exposure = 0f)
-                AdjustmentParam.BRIGHTNESS -> adj.copy(brightness = 0f)
-                AdjustmentParam.CONTRAST -> adj.copy(contrast = 0f)
-                AdjustmentParam.SATURATION -> adj.copy(saturation = 0f)
-                AdjustmentParam.WARMTH -> adj.copy(warmth = 0f)
-                AdjustmentParam.TINT -> adj.copy(tint = 0f)
-                AdjustmentParam.FADE -> adj.copy(fade = 0f)
-                AdjustmentParam.VIGNETTE -> adj.copy(vignette = 0f)
+            val wb = state.whiteBalance
+            when (param) {
+                AdjustmentParam.EXPOSURE -> state.copy(adjustments = adj.copy(exposure = 0f))
+                AdjustmentParam.BRIGHTNESS -> state.copy(adjustments = adj.copy(brightness = 0f))
+                AdjustmentParam.CONTRAST -> state.copy(adjustments = adj.copy(contrast = 0f))
+                AdjustmentParam.SATURATION -> state.copy(adjustments = adj.copy(saturation = 0f))
+                AdjustmentParam.TEMPERATURE -> state.copy(
+                    whiteBalance = wb.copy(
+                        temperature = 0f,
+                        neutralPoint = if (wb.tint == 0f) null else wb.neutralPoint
+                    )
+                )
+                AdjustmentParam.TINT -> state.copy(
+                    whiteBalance = wb.copy(
+                        tint = 0f,
+                        neutralPoint = if (wb.temperature == 0f) null else wb.neutralPoint
+                    )
+                )
+                AdjustmentParam.FADE -> state.copy(adjustments = adj.copy(fade = 0f))
+                AdjustmentParam.VIGNETTE -> state.copy(adjustments = adj.copy(vignette = 0f))
             }
-            state.copy(adjustments = updated)
         }
         pushHistoryStep("Restablecer ${param.label}", "Reset ${param.name.lowercase()}")
         scheduleAutoSave()
@@ -952,13 +991,19 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             val (temp, tint) = withContext(Dispatchers.Default) {
                 PixelEffectsEngine.sampleNeutralWhiteBalance(bmp, normPoint)
             }
-            _editorState.update {
-                it.copy(
+            _editorState.update { state ->
+                val nextParam = if (state.selectedAdjParam == AdjustmentParam.TINT) {
+                    AdjustmentParam.TINT
+                } else {
+                    AdjustmentParam.TEMPERATURE
+                }
+                state.copy(
                     whiteBalance = WhiteBalanceState(
                         temperature = temp,
                         tint = tint,
                         neutralPoint = normPoint
                     ),
+                    selectedAdjParam = nextParam,
                     isSamplingNeutral = false,
                     statusMessage = "Punto neutro aplicado"
                 )
@@ -1274,6 +1319,148 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         scheduleGradedPreviewRender()
     }
 
+    // --- Object Removal (Local Hybrid Inpainting) ---
+    fun setObjectRemovalMode(enabled: Boolean) {
+        _editorState.update {
+            it.copy(
+                isObjectRemovalMode = enabled,
+                isObjectBrushErasing = if (enabled) it.isObjectBrushErasing else false
+            )
+        }
+    }
+
+    fun setObjectBrushSizeNorm(sizeNorm: Float) {
+        _editorState.update { it.copy(objectBrushSizeNorm = sizeNorm.coerceIn(0.015f, 0.14f)) }
+    }
+
+    fun setObjectBrushErasing(erasing: Boolean) {
+        _editorState.update { it.copy(isObjectBrushErasing = erasing) }
+    }
+
+    fun addObjectMaskStroke(points: List<NormPoint>) {
+        if (points.isEmpty()) return
+        val state = _editorState.value
+        val stroke = ObjectMaskStroke(
+            points = points,
+            sizeNorm = state.objectBrushSizeNorm,
+            isEraser = state.isObjectBrushErasing
+        )
+        _editorState.update {
+            it.copy(pendingObjectMaskStrokes = it.pendingObjectMaskStrokes + stroke)
+        }
+        val labelEs = if (state.isObjectBrushErasing) "Borrar selección de objeto" else "Seleccionar objeto"
+        val labelEn = if (state.isObjectBrushErasing) "Erase object mask" else "Select object"
+        pushHistoryStep(labelEs, labelEn)
+    }
+
+    fun clearPendingObjectMask() {
+        if (_editorState.value.pendingObjectMaskStrokes.isEmpty()) return
+        _editorState.update {
+            it.copy(pendingObjectMaskStrokes = emptyList(), isObjectBrushErasing = false)
+        }
+        pushHistoryStep("Limpiar selección", "Clear object mask")
+    }
+
+    fun applyObjectRemoval() {
+        val state = _editorState.value
+        val working = state.workingBitmap ?: return
+        val pending = state.pendingObjectMaskStrokes
+        if (!ObjectInpainter.hasPositiveStrokes(pending)) {
+            _editorState.update {
+                it.copy(
+                    statusMessage = if (appLanguage.value == "en") {
+                        "Paint over the object you want to remove first"
+                    } else {
+                        "Pinta primero sobre el objeto que deseas eliminar"
+                    }
+                )
+            }
+            return
+        }
+
+        val newOp = ObjectRemovalOperation(
+            strokes = pending,
+            feather = 30f,
+            cropStepIndex = state.appliedCrops.size
+        )
+        val activeOps = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size } + newOp
+
+        viewModelScope.launch {
+            _editorState.update { it.copy(isRemovingObject = true, statusMessage = null) }
+            try {
+                withContext(Dispatchers.Default) {
+                    ObjectInpainter.inpaintToPixels(working, activeOps)
+                }
+                _editorState.update {
+                    it.copy(
+                        objectRemovals = it.objectRemovals + newOp,
+                        pendingObjectMaskStrokes = emptyList(),
+                        isObjectBrushErasing = false,
+                        isRemovingObject = false,
+                        statusMessage = if (appLanguage.value == "en") {
+                            "Object removed locally"
+                        } else {
+                            "Objeto eliminado con reconstrucción local"
+                        }
+                    )
+                }
+                pushHistoryStep("Eliminar objeto", "Remove object")
+                scheduleGradedPreviewRender(0L)
+                scheduleAutoSave()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _editorState.update {
+                    it.copy(
+                        isRemovingObject = false,
+                        statusMessage = e.message ?: if (appLanguage.value == "en") {
+                            "Could not remove the selected object"
+                        } else {
+                            "No se pudo procesar la eliminación del objeto"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun restoreLastObjectRemoval() {
+        val state = _editorState.value
+        if (state.objectRemovals.isEmpty()) return
+        val removed = state.objectRemovals.last()
+        val remaining = state.objectRemovals.dropLast(1)
+        if (removed.cropStepIndex < state.appliedCrops.size && state.originalBitmap != null) {
+            val orig = state.originalBitmap
+            viewModelScope.launch {
+                _editorState.update { it.copy(isRemovingObject = true) }
+                val (rebuiltWorking, _) = withContext(Dispatchers.Default) {
+                    ImageProcessor.applyCropsWithObjectRemovals(orig, state.appliedCrops, remaining)
+                }
+                _editorState.update {
+                    it.copy(
+                        workingBitmap = rebuiltWorking,
+                        objectRemovals = remaining,
+                        isRemovingObject = false,
+                        statusMessage = if (appLanguage.value == "en") "Object restored" else "Objeto restaurado"
+                    )
+                }
+                pushHistoryStep("Restaurar objeto", "Restore object")
+                scheduleGradedPreviewRender(0L)
+                scheduleAutoSave()
+            }
+        } else {
+            _editorState.update {
+                it.copy(
+                    objectRemovals = remaining,
+                    statusMessage = if (appLanguage.value == "en") "Object restored" else "Objeto restaurado"
+                )
+            }
+            pushHistoryStep("Restaurar objeto", "Restore object")
+            scheduleGradedPreviewRender(0L)
+            scheduleAutoSave()
+        }
+    }
+
     // --- Filters ---
     fun selectFilter(filterId: String) {
         if (_editorState.value.activeFilterId == filterId) return
@@ -1365,16 +1552,25 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
         if (!hasCropOrTransform) return
 
         val step = AppliedCropStep(cropRect = state.cropRect, transform = state.transform)
+        val preCropRemovals = state.objectRemovals.filter { it.cropStepIndex == state.appliedCrops.size }
         viewModelScope.launch {
             _editorState.update { it.copy(isBusy = true) }
             val result = withContext(Dispatchers.Default) {
-                ImageProcessor.applyCropAndTransform(src, state.cropRect, state.transform)
+                val baseForCrop = if (preCropRemovals.isNotEmpty()) {
+                    ObjectInpainter.inpaintBitmap(src, preCropRemovals)
+                } else src
+                val cropped = ImageProcessor.applyCropAndTransform(baseForCrop, state.cropRect, state.transform)
+                if (baseForCrop !== src && !baseForCrop.isRecycled) {
+                    baseForCrop.recycle()
+                }
+                cropped
             }
             cachedBgMask = null
             _editorState.update {
                 it.copy(
                     workingBitmap = result,
                     appliedCrops = it.appliedCrops + step,
+                    pendingObjectMaskStrokes = emptyList(),
                     bgRemoval = it.bgRemoval.copy(enabled = false),
                     hasBgMask = false,
                     cropAspect = CropAspectRatio.FREE,
@@ -1757,12 +1953,11 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             val orig = projectsStorage.loadOriginalBitmap(project) ?: return@withContext null
             val editState = projectsStorage.loadEditState(project.id)
             val mask = projectsStorage.loadBgMask(project.id)
-            var working = orig
-            editState.appliedCrops.forEach { step ->
-                val next = ImageProcessor.applyCropAndTransform(working, step.cropRect, step.transform)
-                if (working !== orig && !working.isRecycled) working.recycle()
-                working = next
-            }
+            val (working, remainingRemovals) = ImageProcessor.applyCropsWithObjectRemovals(
+                source = orig,
+                appliedCrops = editState.appliedCrops,
+                objectRemovals = editState.objectRemovals
+            )
             val composite = ImageProcessor.renderFinalComposite(
                 context = appContext,
                 source = working,
@@ -1781,7 +1976,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                 retouch = editState.retouch,
                 selectiveMasks = editState.selectiveMasks,
                 bgMask = mask,
-                bgRemoval = editState.bgRemoval
+                bgRemoval = editState.bgRemoval,
+                objectRemovals = remainingRemovals
             )
             if (working !== orig && !working.isRecycled) working.recycle()
             if (orig !== composite && !orig.isRecycled) orig.recycle()
@@ -1807,13 +2003,19 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
             val rendered = withContext(Dispatchers.Default) {
                 val activeProj = state.activeProjectId?.let { pid -> _projects.value.firstOrNull { it.id == pid } }
                 val fullOrig = activeProj?.let { projectsStorage.loadOriginalBitmap(it) }
-                var fullWorking = fullOrig ?: fallbackSrc
+                val fullWorking: Bitmap
+                val remainingRemovals: List<ObjectRemovalOperation>
                 if (fullOrig != null) {
-                    state.appliedCrops.forEach { step ->
-                        val next = ImageProcessor.applyCropAndTransform(fullWorking, step.cropRect, step.transform)
-                        if (fullWorking !== fullOrig && !fullWorking.isRecycled) fullWorking.recycle()
-                        fullWorking = next
-                    }
+                    val pair = ImageProcessor.applyCropsWithObjectRemovals(
+                        source = fullOrig,
+                        appliedCrops = state.appliedCrops,
+                        objectRemovals = state.objectRemovals
+                    )
+                    fullWorking = pair.first
+                    remainingRemovals = pair.second
+                } else {
+                    fullWorking = fallbackSrc
+                    remainingRemovals = state.objectRemovals.filter { it.cropStepIndex >= state.appliedCrops.size }
                 }
                 val result = ImageProcessor.renderFinalComposite(
                     context = appContext,
@@ -1833,7 +2035,8 @@ class BolpikViewModel(application: Application) : AndroidViewModel(application) 
                     retouch = state.retouch,
                     selectiveMasks = state.selectiveMasks,
                     bgMask = cachedBgMask,
-                    bgRemoval = state.bgRemoval
+                    bgRemoval = state.bgRemoval,
+                    objectRemovals = remainingRemovals
                 )
                 if (fullOrig != null) {
                     if (fullWorking !== fullOrig && !fullWorking.isRecycled) fullWorking.recycle()

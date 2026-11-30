@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FaceRetouchingNatural
-import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Gradient
 import androidx.compose.material.icons.filled.History
@@ -73,7 +72,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +85,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bolpik.studio.i18n.BolpikStrings
@@ -107,10 +106,13 @@ import com.bolpik.studio.ui.components.RemoveBgDeck
 import com.bolpik.studio.ui.components.RetouchDeck
 import com.bolpik.studio.ui.components.StickersDeck
 import com.bolpik.studio.ui.components.TextDeck
-import com.bolpik.studio.ui.theme.BolpikGreen
-import com.bolpik.studio.ui.theme.BolpikTeal
 import com.bolpik.studio.viewmodel.BolpikViewModel
 import com.bolpik.studio.viewmodel.EditorUiState
+
+private val EditorBg = Color(0xFF0B110E)
+private val EditorPanelSurface = Color(0xFF121B16)
+private val EditorGreenAccent = Color(0xFF19E68C)
+private val EditorTextPrimary = Color(0xFFE8F0EB)
 
 @Composable
 fun EditorScreen(
@@ -128,6 +130,7 @@ fun EditorScreen(
     }
 
     val strings = LocalBolpikStrings.current
+    val isEn = strings.navHome == "Home"
     val snackbarHostState = remember { SnackbarHostState() }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
@@ -144,13 +147,14 @@ fun EditorScreen(
     }
 
     Scaffold(
-        containerColor = Color(0xFF070C09),
+        containerColor = EditorBg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                .background(EditorBg)
                 .padding(innerPadding)
         ) {
             val isWideSplit = maxWidth >= 650.dp
@@ -160,24 +164,38 @@ fun EditorScreen(
             if (isWideSplit) {
                 // Split-Screen Side Panel Layout for Tablets / Landscape
                 Row(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        EditorCanvasStage(
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        EditorFloatingTopBar(
                             state = state,
                             viewModel = viewModel,
                             onBack = onBack,
-                            onOpenOverflow = { overflowExpanded = true },
                             overflowExpanded = overflowExpanded,
+                            onOpenOverflow = { overflowExpanded = true },
                             onDismissOverflow = { overflowExpanded = false },
-                            onSavePresetClick = { showSavePresetDialog = true },
-                            onResetClick = { showResetConfirmDialog = true },
-                            onInfoClick = { showInfoDialog = true },
                             onHistoryClick = { showHistoryDialog = true },
+                            onSavePresetClick = { showSavePresetDialog = true },
+                            onInfoClick = { showInfoDialog = true },
+                            onResetClick = { showResetConfirmDialog = true },
                             onExportClick = onExportClick
                         )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            EditorCanvasStage(
+                                state = state,
+                                viewModel = viewModel
+                            )
+                        }
                     }
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        color = EditorPanelSurface,
+                        border = BorderStroke(1.dp, Color(0xFF213028)),
                         modifier = Modifier
                             .width(sidePanelWidth)
                             .fillMaxHeight()
@@ -195,49 +213,69 @@ fun EditorScreen(
                                 activeTab = state.activeToolTab,
                                 onSelectTab = viewModel::selectToolTab
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                            HorizontalDivider(color = Color(0xFF213028))
                             ActiveToolDeckContent(
                                 state = state,
                                 viewModel = viewModel,
-                                onExportClick = onExportClick
+                                onExportClick = onExportClick,
+                                onCollapsePanel = null
                             )
                         }
                     }
                 }
             } else {
-                // Phone Layout: Full Canvas + Floating Top Toolbar + Collapsible Floating Control Panel
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            EditorCanvasStage(
-                                state = state,
-                                viewModel = viewModel,
-                                onBack = onBack,
-                                onOpenOverflow = { overflowExpanded = true },
-                                overflowExpanded = overflowExpanded,
-                                onDismissOverflow = { overflowExpanded = false },
-                                onSavePresetClick = { showSavePresetDialog = true },
-                                onResetClick = { showResetConfirmDialog = true },
-                                onInfoClick = { showInfoDialog = true },
-                                onHistoryClick = { showHistoryDialog = true },
-                                onExportClick = onExportClick
-                            )
-                        }
+                // Phone Layout: Fixed 48dp Top Bar + Weight(1f) Adaptive Canvas + Compact Bottom Panel
+                Column(modifier = Modifier.fillMaxSize()) {
+                    EditorFloatingTopBar(
+                        state = state,
+                        viewModel = viewModel,
+                        onBack = onBack,
+                        overflowExpanded = overflowExpanded,
+                        onOpenOverflow = { overflowExpanded = true },
+                        onDismissOverflow = { overflowExpanded = false },
+                        onHistoryClick = { showHistoryDialog = true },
+                        onSavePresetClick = { showSavePresetDialog = true },
+                        onInfoClick = { showInfoDialog = true },
+                        onResetClick = { showResetConfirmDialog = true },
+                        onExportClick = onExportClick
+                    )
 
-                        // Collapsible Floating Studio Panel
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        EditorCanvasStage(
+                            state = state,
+                            viewModel = viewModel
+                        )
+                    }
+
+                    // Collapsible Bottom Panel with own height (never overlaps the photo)
+                    Surface(
+                        color = EditorPanelSurface,
+                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                        border = BorderStroke(1.dp, Color(0xFF202F27)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding()
-                                    .padding(top = 4.dp, bottom = 8.dp)
-                            ) {
-                                // Collapse / Expand Handle Bar
+                            if (state.activeToolTab == EditorToolTab.ADJUST) {
+                                AnimatedVisibility(visible = !panelCollapsed) {
+                                    AdjustmentsDeck(
+                                        state = state,
+                                        onSelectParam = viewModel::selectAdjustmentParam,
+                                        onValueChange = viewModel::updateAdjustmentValue,
+                                        onValueChangeFinished = viewModel::commitContinuousEdit,
+                                        onResetParam = viewModel::resetCurrentAdjustmentParam,
+                                        onToggleNeutralPicker = viewModel::toggleNeutralPicker,
+                                        onCollapsePanel = { panelCollapsed = true }
+                                    )
+                                }
+                            } else {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -249,12 +287,16 @@ fun EditorScreen(
                                     Text(
                                         text = localizedToolLabel(state.activeToolTab, strings).uppercase(),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = EditorGreenAccent
                                     )
                                     Icon(
                                         imageVector = if (panelCollapsed) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        contentDescription = if (panelCollapsed) {
+                                            if (isEn) "Show panel" else "Mostrar panel"
+                                        } else {
+                                            if (isEn) "Hide panel" else "Ocultar panel"
+                                        },
+                                        tint = EditorTextPrimary.copy(alpha = 0.72f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -269,18 +311,48 @@ fun EditorScreen(
                                         ActiveToolDeckContent(
                                             state = state,
                                             viewModel = viewModel,
-                                            onExportClick = onExportClick
+                                            onExportClick = onExportClick,
+                                            onCollapsePanel = { panelCollapsed = true }
                                         )
                                     }
                                 }
+                            }
 
-                                EditorToolTabStrip(
-                                    activeTab = state.activeToolTab,
-                                    onSelectTab = {
-                                        panelCollapsed = false
-                                        viewModel.selectToolTab(it)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    EditorToolTabStrip(
+                                        activeTab = state.activeToolTab,
+                                        onSelectTab = { tab ->
+                                            if (state.activeToolTab == tab) {
+                                                panelCollapsed = !panelCollapsed
+                                            } else {
+                                                panelCollapsed = false
+                                                viewModel.selectToolTab(tab)
+                                            }
+                                        }
+                                    )
+                                }
+                                if (panelCollapsed && state.activeToolTab == EditorToolTab.ADJUST) {
+                                    IconButton(
+                                        onClick = { panelCollapsed = false },
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .size(36.dp)
+                                            .testTag("adjust_expand_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ExpandLess,
+                                            contentDescription = if (isEn) "Show adjustments" else "Mostrar ajustes",
+                                            tint = EditorGreenAccent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -291,7 +363,6 @@ fun EditorScreen(
 
     if (showSavePresetDialog) {
         var presetName by remember { mutableStateOf("") }
-        val isEn = strings.navHome == "Home"
         AlertDialog(
             onDismissRequest = { showSavePresetDialog = false },
             title = { Text(strings.saveAsPreset) },
@@ -311,9 +382,9 @@ fun EditorScreen(
                         viewModel.saveCurrentLookAsPreset(presetName)
                         showSavePresetDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    colors = ButtonDefaults.buttonColors(containerColor = EditorGreenAccent)
                 ) {
-                    Text(strings.save, color = MaterialTheme.colorScheme.onPrimary)
+                    Text(strings.save, color = EditorBg)
                 }
             },
             dismissButton = {
@@ -346,7 +417,6 @@ fun EditorScreen(
 
     if (showInfoDialog) {
         val bmp = state.workingBitmap
-        val isEn = strings.navHome == "Home"
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
             title = { Text(strings.canvasInfo) },
@@ -358,6 +428,7 @@ fun EditorScreen(
                             "Preview canvas: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
                             "Active filter: ${state.activeFilterId}\n" +
                             "Selective masks: ${state.selectiveMasks.size}\n" +
+                            "Object removals: ${state.objectRemovals.size}\n" +
                             "Transparent cutout: ${if (state.bgRemoval.enabled) "Yes" else "No"}\n" +
                             "Text / Stickers / Brush: ${state.textLayers.size} / ${state.stickerLayers.size} / ${state.strokes.size}\n" +
                             "History steps: ${state.historyEntries.size}\n" +
@@ -368,6 +439,7 @@ fun EditorScreen(
                             "Lienzo vista previa: ${bmp?.width ?: 0} × ${bmp?.height ?: 0} px\n" +
                             "Filtro activo: ${state.activeFilterId}\n" +
                             "Máscaras selectivas: ${state.selectiveMasks.size}\n" +
+                            "Objetos eliminados: ${state.objectRemovals.size}\n" +
                             "Fondo transparente: ${if (state.bgRemoval.enabled) "Sí" else "No"}\n" +
                             "Textos / Stickers / Pincel: ${state.textLayers.size} / ${state.stickerLayers.size} / ${state.strokes.size}\n" +
                             "Pasos en historial: ${state.historyEntries.size}\n" +
@@ -393,69 +465,53 @@ fun EditorScreen(
 }
 
 @Composable
-private fun EditorCanvasStage(
+private fun EditorFloatingTopBar(
     state: EditorUiState,
     viewModel: BolpikViewModel,
     onBack: () -> Unit,
-    onOpenOverflow: () -> Unit,
     overflowExpanded: Boolean,
+    onOpenOverflow: () -> Unit,
     onDismissOverflow: () -> Unit,
-    onSavePresetClick: () -> Unit,
-    onResetClick: () -> Unit,
-    onInfoClick: () -> Unit,
     onHistoryClick: () -> Unit,
+    onSavePresetClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    onResetClick: () -> Unit,
     onExportClick: () -> Unit
 ) {
     val strings = LocalBolpikStrings.current
     val isEn = strings.navHome == "Home"
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val veryCompactBar = maxWidth < 360.dp
-        val compactBar = maxWidth < 405.dp
-        val iconBtnSize = when {
-            veryCompactBar -> 34.dp
-            compactBar -> 38.dp
-            else -> 44.dp
-        }
 
-        if (state.workingBitmap != null) {
-            EditorCanvas(
-                state = state,
-                onSplitPositionChange = viewModel::updateSplitPosition,
-                onCropRectChange = viewModel::updateCropRect,
-                onStrokeCompleted = viewModel::addDrawStroke,
-                onSelectText = viewModel::selectTextLayer,
-                onTransformText = viewModel::updateTextLayerTransform,
-                onEndTransformGesture = viewModel::commitContinuousEdit,
-                onSelectSticker = viewModel::selectStickerLayer,
-                onTransformSticker = viewModel::updateStickerTransform,
-                onPickNeutralPoint = viewModel::pickNeutralAt,
-                onUpdateMaskGeometry = { transform ->
-                    viewModel.updateSelectedMask(discreteCommit = false, transform = transform)
-                },
-                onCommitMaskGeometry = viewModel::commitContinuousEdit,
-                onMaskBrushStroke = viewModel::addMaskBrushStroke
-            )
-        }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val veryCompact = maxWidth < 340.dp
+        val iconBtnSize = if (veryCompact) 36.dp else 40.dp
 
-        // Floating Translucent Top Studio Bar
         Surface(
-            color = Color(0xCC101814),
+            color = EditorPanelSurface,
             shape = CircleShape,
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, Color(0xFF213028)),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = if (compactBar) 8.dp else 12.dp, vertical = 8.dp)
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)
+                .height(48.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = if (compactBar) 4.dp else 6.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
@@ -465,7 +521,7 @@ private fun EditorCanvasStage(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = if (isEn) "Back" else "Volver",
-                            tint = Color.White
+                            tint = EditorTextPrimary
                         )
                     }
                     IconButton(
@@ -478,7 +534,7 @@ private fun EditorCanvasStage(
                         Icon(
                             Icons.AutoMirrored.Filled.Undo,
                             contentDescription = if (isEn) "Undo" else "Deshacer",
-                            tint = if (state.canUndo) Color.White else Color.White.copy(alpha = 0.28f)
+                            tint = if (state.canUndo) EditorTextPrimary else EditorTextPrimary.copy(alpha = 0.28f)
                         )
                     }
                     IconButton(
@@ -491,58 +547,52 @@ private fun EditorCanvasStage(
                         Icon(
                             Icons.AutoMirrored.Filled.Redo,
                             contentDescription = if (isEn) "Redo" else "Rehacer",
-                            tint = if (state.canRedo) Color.White else Color.White.copy(alpha = 0.28f)
+                            tint = if (state.canRedo) EditorTextPrimary else EditorTextPrimary.copy(alpha = 0.28f)
                         )
                     }
-                    IconButton(
-                        onClick = onHistoryClick,
-                        modifier = Modifier
-                            .size(iconBtnSize)
-                            .testTag("editor_history_button")
-                    ) {
-                        Icon(
-                            Icons.Filled.History,
-                            contentDescription = strings.historyTitle,
-                            tint = if (state.historyEntries.size > 1) BolpikGreen else Color.White
-                        )
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
                     IconButton(
                         onClick = viewModel::toggleCompareMode,
                         modifier = Modifier
                             .size(iconBtnSize)
-                            .minimumInteractiveComponentSize()
                             .testTag("editor_compare_button")
                     ) {
                         Icon(
                             Icons.Filled.Compare,
                             contentDescription = if (isEn) "Compare before and after" else "Comparar antes y después",
-                            tint = if (state.isComparing) BolpikTeal else Color.White
+                            tint = if (state.isComparing) EditorGreenAccent else EditorTextPrimary
                         )
                     }
-
                     Box {
                         IconButton(
                             onClick = onOpenOverflow,
                             modifier = Modifier
                                 .size(iconBtnSize)
-                                .minimumInteractiveComponentSize()
+                                .testTag("editor_menu_button")
                         ) {
                             Icon(
                                 Icons.Filled.MoreVert,
                                 contentDescription = if (isEn) "More options" else "Más opciones",
-                                tint = Color.White
+                                tint = EditorTextPrimary
                             )
                         }
                         DropdownMenu(
                             expanded = overflowExpanded,
                             onDismissRequest = onDismissOverflow
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(strings.historyTitle) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.History,
+                                        contentDescription = null,
+                                        tint = if (state.historyEntries.size > 1) EditorGreenAccent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    onDismissOverflow()
+                                    onHistoryClick()
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text(strings.saveAsPreset) },
                                 leadingIcon = { Icon(Icons.Filled.BookmarkAdd, contentDescription = null) },
@@ -569,43 +619,65 @@ private fun EditorCanvasStage(
                             )
                         }
                     }
+                }
 
-                    Button(
-                        onClick = onExportClick,
-                        enabled = state.workingBitmap != null && !state.isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = BolpikGreen),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = if (veryCompactBar) 10.dp else 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .testTag("editor_export_button")
-                    ) {
-                        if (!veryCompactBar) {
-                            Icon(
-                                imageVector = Icons.Filled.FileDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = Color(0xFF041F12)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(
-                            strings.exportAction,
-                            color = Color(0xFF041F12),
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                Button(
+                    onClick = onExportClick,
+                    enabled = state.workingBitmap != null && !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = EditorGreenAccent),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = if (veryCompact) 12.dp else 16.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("editor_export_button")
+                ) {
+                    Text(
+                        text = strings.exportAction,
+                        color = EditorBg,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EditorCanvasStage(
+    state: EditorUiState,
+    viewModel: BolpikViewModel
+) {
+    val strings = LocalBolpikStrings.current
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (state.workingBitmap != null) {
+            EditorCanvas(
+                state = state,
+                onSplitPositionChange = viewModel::updateSplitPosition,
+                onCropRectChange = viewModel::updateCropRect,
+                onStrokeCompleted = viewModel::addDrawStroke,
+                onSelectText = viewModel::selectTextLayer,
+                onTransformText = viewModel::updateTextLayerTransform,
+                onEndTransformGesture = viewModel::commitContinuousEdit,
+                onSelectSticker = viewModel::selectStickerLayer,
+                onTransformSticker = viewModel::updateStickerTransform,
+                onPickNeutralPoint = viewModel::pickNeutralAt,
+                onUpdateMaskGeometry = { transform ->
+                    viewModel.updateSelectedMask(discreteCommit = false, transform = transform)
+                },
+                onCommitMaskGeometry = viewModel::commitContinuousEdit,
+                onMaskBrushStroke = viewModel::addMaskBrushStroke,
+                onObjectMaskStroke = viewModel::addObjectMaskStroke
+            )
         }
 
         if (state.activeProjectId != null) {
             Surface(
-                color = Color(0xAA101814),
+                color = Color(0xCC121B16),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, BolpikGreen.copy(alpha = 0.3f)),
+                border = BorderStroke(1.dp, EditorGreenAccent.copy(alpha = 0.3f)),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(12.dp)
@@ -620,12 +692,12 @@ private fun EditorCanvasStage(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(BolpikGreen)
+                            .background(EditorGreenAccent)
                     )
                     Text(
                         text = "${state.projectTitle} • ${strings.autoSavedLabel}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = EditorTextPrimary.copy(alpha = 0.9f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -640,7 +712,7 @@ private fun EditorCanvasStage(
                     .background(Color.Black.copy(alpha = 0.55f)),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = BolpikGreen)
+                CircularProgressIndicator(color = EditorGreenAccent)
             }
         }
     }
@@ -650,7 +722,8 @@ private fun EditorCanvasStage(
 private fun ActiveToolDeckContent(
     state: EditorUiState,
     viewModel: BolpikViewModel,
-    onExportClick: () -> Unit
+    onExportClick: () -> Unit,
+    onCollapsePanel: (() -> Unit)?
 ) {
     when (state.activeToolTab) {
         EditorToolTab.ADJUST -> AdjustmentsDeck(
@@ -659,9 +732,8 @@ private fun ActiveToolDeckContent(
             onValueChange = viewModel::updateAdjustmentValue,
             onValueChangeFinished = viewModel::commitContinuousEdit,
             onResetParam = viewModel::resetCurrentAdjustmentParam,
-            onUpdateWhiteBalance = viewModel::updateWhiteBalance,
-            onResetWhiteBalance = viewModel::resetWhiteBalance,
-            onToggleNeutralPicker = viewModel::toggleNeutralPicker
+            onToggleNeutralPicker = viewModel::toggleNeutralPicker,
+            onCollapsePanel = onCollapsePanel
         )
         EditorToolTab.FILTERS -> FiltersDeck(
             state = state,
@@ -749,7 +821,14 @@ private fun ActiveToolDeckContent(
             onResegment = viewModel::resegmentBackground,
             onUpdateParams = viewModel::updateBgRemovalParams,
             onCommit = viewModel::commitContinuousEdit,
-            onExportTransparentPng = onExportClick
+            onExportTransparentPng = onExportClick,
+            onSetObjectRemovalMode = viewModel::setObjectRemovalMode,
+            onObjectBrushSizeChange = viewModel::setObjectBrushSizeNorm,
+            onObjectBrushErasingChange = viewModel::setObjectBrushErasing,
+            onClearPendingObjectMask = viewModel::clearPendingObjectMask,
+            onApplyObjectRemoval = viewModel::applyObjectRemoval,
+            onRestoreLastObjectRemoval = viewModel::restoreLastObjectRemoval,
+            onToggleCompare = viewModel::toggleCompareMode
         )
     }
 }
@@ -774,23 +853,23 @@ private fun EditorToolTabStrip(
                 modifier = Modifier
                     .clip(RoundedCornerShape(14.dp))
                     .background(
-                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                        if (selected) Color(0xFF0E3A26)
                         else Color.Transparent
                     )
                     .clickable { onSelectTab(tab) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
                     .testTag("editor_tab_${tab.name.lowercase()}")
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (selected) EditorGreenAccent else EditorTextPrimary.copy(alpha = 0.65f),
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (selected) EditorGreenAccent else EditorTextPrimary.copy(alpha = 0.65f)
                 )
             }
         }

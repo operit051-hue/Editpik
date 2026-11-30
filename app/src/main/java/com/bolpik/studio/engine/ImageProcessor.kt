@@ -31,6 +31,7 @@ import androidx.core.graphics.scale
 import com.bolpik.studio.R
 import com.bolpik.studio.data.PresetsCatalog
 import com.bolpik.studio.model.AdjustmentsState
+import com.bolpik.studio.model.AppliedCropStep
 import com.bolpik.studio.model.BackgroundRemovalState
 import com.bolpik.studio.model.BrushType
 import com.bolpik.studio.model.CollageSlotItem
@@ -43,6 +44,7 @@ import com.bolpik.studio.model.ExportFormat
 import com.bolpik.studio.model.FrameConfig
 import com.bolpik.studio.model.FrameStyle
 import com.bolpik.studio.model.HslState
+import com.bolpik.studio.model.ObjectRemovalOperation
 import com.bolpik.studio.model.RetouchState
 import com.bolpik.studio.model.SavedExportItem
 import com.bolpik.studio.model.SelectiveMaskLayer
@@ -495,6 +497,27 @@ object ImageProcessor {
         return out
     }
 
+    fun applyCropsWithObjectRemovals(
+        source: Bitmap,
+        appliedCrops: List<AppliedCropStep>,
+        objectRemovals: List<ObjectRemovalOperation>
+    ): Pair<Bitmap, List<ObjectRemovalOperation>> {
+        var current = source
+        appliedCrops.forEachIndexed { stepIdx, step ->
+            val preCropRemovals = objectRemovals.filter { it.cropStepIndex == stepIdx }
+            if (preCropRemovals.isNotEmpty()) {
+                val inpainted = ObjectInpainter.inpaintBitmap(current, preCropRemovals)
+                if (current !== source && !current.isRecycled) current.recycle()
+                current = inpainted
+            }
+            val cropped = applyCropAndTransform(current, step.cropRect, step.transform)
+            if (current !== source && !current.isRecycled) current.recycle()
+            current = cropped
+        }
+        val remaining = objectRemovals.filter { it.cropStepIndex >= appliedCrops.size }
+        return current to remaining
+    }
+
     fun renderFinalComposite(
         context: Context,
         source: Bitmap,
@@ -513,7 +536,8 @@ object ImageProcessor {
         retouch: RetouchState = RetouchState(),
         selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
         bgMask: SubjectConfidenceMask? = null,
-        bgRemoval: BackgroundRemovalState = BackgroundRemovalState()
+        bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
+        objectRemovals: List<ObjectRemovalOperation> = emptyList()
     ): Bitmap {
         val gradedSource = PixelEffectsEngine.processPixelPipeline(
             source = source,
@@ -523,7 +547,8 @@ object ImageProcessor {
             retouch = retouch,
             selectiveMasks = selectiveMasks,
             bgMask = bgMask,
-            bgRemoval = bgRemoval
+            bgRemoval = bgRemoval,
+            objectRemovals = objectRemovals
         )
         val imgW = gradedSource.width
         val imgH = gradedSource.height

@@ -30,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Gradient
@@ -45,12 +47,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -74,9 +80,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bolpik.studio.R
+import com.bolpik.studio.engine.ObjectInpainter
 import com.bolpik.studio.engine.PixelEffectsEngine
 import com.bolpik.studio.i18n.LocalBolpikStrings
 import com.bolpik.studio.model.CurveChannel
@@ -975,8 +984,9 @@ fun MasksDeck(
 }
 
 // ------------------------------------------------------------
-// REMOVE BACKGROUND DECK (Google ML Kit Subject Segmentation)
+// REMOVE BACKGROUND + OBJECT REMOVAL DECK (ML Kit + Local Inpainting)
 // ------------------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoveBgDeck(
     state: EditorUiState,
@@ -985,16 +995,84 @@ fun RemoveBgDeck(
     onResegment: () -> Unit,
     onUpdateParams: (Float, Float) -> Unit,
     onCommit: () -> Unit,
-    onExportTransparentPng: () -> Unit
+    onExportTransparentPng: () -> Unit,
+    onSetObjectRemovalMode: (Boolean) -> Unit = {},
+    onObjectBrushSizeChange: (Float) -> Unit = {},
+    onObjectBrushErasingChange: (Boolean) -> Unit = {},
+    onClearPendingObjectMask: () -> Unit = {},
+    onApplyObjectRemoval: () -> Unit = {},
+    onRestoreLastObjectRemoval: () -> Unit = {},
+    onToggleCompare: () -> Unit = {}
 ) {
-    val isEn = LocalBolpikStrings.current.navHome == "Home"
+    val strings = LocalBolpikStrings.current
+    val isEn = strings.navHome == "Home"
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (state.isRemovingBackground) {
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+        ) {
+            SegmentedButton(
+                selected = !state.isObjectRemovalMode,
+                onClick = { onSetObjectRemovalMode(false) },
+                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.LayersClear,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = strings.toolRemoveBg,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier.testTag("removebg_submode_cutout")
+            )
+            SegmentedButton(
+                selected = state.isObjectRemovalMode,
+                onClick = { onSetObjectRemovalMode(true) },
+                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_object_eraser),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = strings.toolObjectRemoval,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier.testTag("removebg_submode_object_removal")
+            )
+        }
+
+        if (state.isObjectRemovalMode) {
+            ObjectRemovalPanel(
+                state = state,
+                isEn = isEn,
+                onBrushSizeChange = onObjectBrushSizeChange,
+                onBrushErasingChange = onObjectBrushErasingChange,
+                onClearMask = onClearPendingObjectMask,
+                onApplyRemoval = onApplyObjectRemoval,
+                onRestoreLast = onRestoreLastObjectRemoval,
+                onToggleCompare = onToggleCompare
+            )
+        } else if (state.isRemovingBackground) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1104,6 +1182,207 @@ fun RemoveBgDeck(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ObjectRemovalPanel(
+    state: EditorUiState,
+    isEn: Boolean,
+    onBrushSizeChange: (Float) -> Unit,
+    onBrushErasingChange: (Boolean) -> Unit,
+    onClearMask: () -> Unit,
+    onApplyRemoval: () -> Unit,
+    onRestoreLast: () -> Unit,
+    onToggleCompare: () -> Unit
+) {
+    val hasPositiveSelection = ObjectInpainter.hasPositiveStrokes(state.pendingObjectMaskStrokes)
+    val hasAnyMaskStrokes = state.pendingObjectMaskStrokes.isNotEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Brush vs Eraser toggle + Clear / Compare / Restore actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = !state.isObjectBrushErasing,
+                onClick = { onBrushErasingChange(false) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(15.dp))
+                },
+                label = {
+                    Text(
+                        text = if (isEn) "Select" else "Seleccionar",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Color(0xFFFF4D5E).copy(alpha = 0.22f),
+                    selectedLabelColor = Color(0xFFFF6B7A),
+                    selectedLeadingIconColor = Color(0xFFFF6B7A)
+                ),
+                modifier = Modifier.testTag("object_removal_brush_chip")
+            )
+            FilterChip(
+                selected = state.isObjectBrushErasing,
+                onClick = { onBrushErasingChange(true) },
+                leadingIcon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_object_eraser),
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (isEn) "Erase" else "Borrador",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.testTag("object_removal_eraser_chip")
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            if (hasAnyMaskStrokes) {
+                IconButton(
+                    onClick = onClearMask,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("object_removal_clear_mask_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Clear,
+                        contentDescription = if (isEn) "Clear selection" else "Limpiar selección",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            if (state.objectRemovals.isNotEmpty()) {
+                IconButton(
+                    onClick = onToggleCompare,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("object_removal_compare_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Compare,
+                        contentDescription = if (isEn) "Compare before and after" else "Comparar antes y después",
+                        tint = if (state.isComparing) BolpikTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onRestoreLast,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("object_removal_restore_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Restore,
+                        contentDescription = if (isEn) "Restore last" else "Restaurar último",
+                        tint = BolpikLime,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Adjustable Brush Size
+        ThinLabeledSlider(
+            label = if (isEn) "Brush size" else "Tamaño de pincel",
+            value = state.objectBrushSizeNorm,
+            valueRange = 0.015f..0.14f,
+            onValueChange = onBrushSizeChange,
+            onValueChangeFinished = {},
+            accentColor = if (state.isObjectBrushErasing) BolpikTeal else Color(0xFFFF5A6A),
+            valueFormatter = { "${(it * 100f).roundToInt()}%" }
+        )
+
+        if (state.isRemovingObject) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = BolpikGreen,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.5.dp
+                )
+                Text(
+                    text = if (isEn) "Reconstructing background locally..." else "Reconstruyendo fondo inteligentemente...",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        } else {
+            Button(
+                onClick = onApplyRemoval,
+                enabled = hasPositiveSelection,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("object_removal_apply_button")
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_object_eraser),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isEn) "Remove object" else "Eliminar objeto",
+                    color = if (hasPositiveSelection) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        val infoText = when {
+            state.objectRemovals.isNotEmpty() && !hasAnyMaskStrokes -> {
+                val count = state.objectRemovals.size
+                if (isEn) {
+                    "$count local removal(s) active • Paint more objects, Compare, or Restore."
+                } else {
+                    "$count eliminación(es) aplicada(s) • Pinta otro objeto, compara o restaura."
+                }
+            }
+            hasPositiveSelection -> {
+                if (isEn) {
+                    "Use Eraser to refine your selection, then tap Remove object."
+                } else {
+                    "Usa el Borrador para ajustar la máscara o toca Eliminar objeto para reconstruir."
+                }
+            }
+            else -> {
+                if (isEn) {
+                    "Paint over unwanted objects on the photo. Processed 100% locally on your device."
+                } else {
+                    "Pinta sobre los objetos que deseas quitar. Procesamiento 100% local en tu dispositivo."
+                }
+            }
+        }
+        Text(
+            text = infoText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

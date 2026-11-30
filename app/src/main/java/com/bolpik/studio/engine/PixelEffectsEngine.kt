@@ -15,6 +15,7 @@ import com.bolpik.studio.model.HslState
 import com.bolpik.studio.model.LightLeakStyle
 import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.ObjectRemovalOperation
 import com.bolpik.studio.model.RetouchState
 import com.bolpik.studio.model.SelectiveMaskLayer
 import kotlin.math.PI
@@ -162,9 +163,9 @@ object PixelEffectsEngine {
         val avgG = sumG / count
         val avgB = sumB / count
 
-        // Warmth pushes +R / -B; Tint pushes -G / +R+B (magenta)
-        val temp = (((avgB - avgR) / 255f) * 240f).coerceIn(-100f, 100f)
-        val tint = (((avgG - (avgR + avgB) * 0.5f) / 255f) * 240f).coerceIn(-100f, 100f)
+        // Temperature pushes +R / -B; Tint pushes -G / +R+B (magenta)
+        val temp = (((avgB - avgR) / 255f) * 265f).coerceIn(-100f, 100f)
+        val tint = (((avgG - (avgR + avgB) * 0.5f) / 255f) * 265f).coerceIn(-100f, 100f)
         return temp to tint
     }
 
@@ -175,7 +176,8 @@ object PixelEffectsEngine {
         retouch: RetouchState,
         selectiveMasks: List<SelectiveMaskLayer>,
         bgMask: SubjectConfidenceMask?,
-        bgRemoval: BackgroundRemovalState
+        bgRemoval: BackgroundRemovalState,
+        objectRemovals: List<ObjectRemovalOperation> = emptyList()
     ): Boolean {
         return curves.hasChanges ||
             hsl.hasChanges ||
@@ -185,7 +187,8 @@ object PixelEffectsEngine {
             (effects.lightLeakStyle != LightLeakStyle.NONE && effects.lightLeakIntensity > 0f) ||
             retouch.hasChanges ||
             selectiveMasks.any { it.hasLocalAdjustments } ||
-            (bgRemoval.enabled && bgMask != null)
+            (bgRemoval.enabled && bgMask != null) ||
+            objectRemovals.any { ObjectInpainter.hasPositiveStrokes(it.strokes) }
     }
 
     /**
@@ -200,25 +203,24 @@ object PixelEffectsEngine {
         retouch: RetouchState,
         selectiveMasks: List<SelectiveMaskLayer>,
         bgMask: SubjectConfidenceMask?,
-        bgRemoval: BackgroundRemovalState
+        bgRemoval: BackgroundRemovalState,
+        objectRemovals: List<ObjectRemovalOperation> = emptyList()
     ): Bitmap {
-        if (!hasPixelWork(curves, hsl, effects, retouch, selectiveMasks, bgMask, bgRemoval)) {
+        if (!hasPixelWork(curves, hsl, effects, retouch, selectiveMasks, bgMask, bgRemoval, objectRemovals)) {
             return source
         }
 
-        val workingSource = if (bgRemoval.enabled && bgMask != null) {
-            BackgroundRemover.applyMaskToBitmap(source, bgMask, bgRemoval.threshold, bgRemoval.feather)
+        val w = source.width
+        val h = source.height
+        val total = w * h
+        val pixels = if (objectRemovals.any { ObjectInpainter.hasPositiveStrokes(it.strokes) }) {
+            ObjectInpainter.inpaintToPixels(source, objectRemovals)
         } else {
-            source
+            IntArray(total).also { source.getPixels(it, 0, w, 0, 0, w, h) }
         }
 
-        val w = workingSource.width
-        val h = workingSource.height
-        val total = w * h
-        val pixels = IntArray(total)
-        workingSource.getPixels(pixels, 0, w, 0, 0, w, h)
-        if (workingSource !== source && !workingSource.isRecycled) {
-            workingSource.recycle()
+        if (bgRemoval.enabled && bgMask != null) {
+            BackgroundRemover.applyMaskToPixels(pixels, w, h, bgMask, bgRemoval.threshold, bgRemoval.feather)
         }
 
         // 1. Retouch: Edge-preserving skin smooth + shadow lift + highlight recover + clarity

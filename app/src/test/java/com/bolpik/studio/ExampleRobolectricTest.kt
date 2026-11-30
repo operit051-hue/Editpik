@@ -14,8 +14,10 @@ import com.bolpik.studio.viewmodel.BolpikViewModel
 import com.bolpik.studio.engine.BackgroundRemover
 import com.bolpik.studio.engine.CropDragHandle
 import com.bolpik.studio.engine.ImageProcessor
+import com.bolpik.studio.engine.ObjectInpainter
 import com.bolpik.studio.engine.PixelEffectsEngine
 import com.bolpik.studio.engine.SubjectConfidenceMask
+import com.bolpik.studio.model.AdjustmentParam
 import com.bolpik.studio.model.AdjustmentsState
 import com.bolpik.studio.model.AppliedCropStep
 import com.bolpik.studio.model.BackgroundRemovalState
@@ -36,6 +38,8 @@ import com.bolpik.studio.model.LightLeakStyle
 import com.bolpik.studio.model.MaskBrushStroke
 import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.ObjectMaskStroke
+import com.bolpik.studio.model.ObjectRemovalOperation
 import com.bolpik.studio.model.ProjectEditState
 import com.bolpik.studio.model.ProjectStatus
 import com.bolpik.studio.model.RetouchState
@@ -460,5 +464,173 @@ class ExampleRobolectricTest {
         assertEquals(4, loadedMask?.width)
         assertEquals(230, loadedMask!!.confidenceBytes[5].toInt() and 0xFF)
     }
+
+    @Test
+    fun `object inpainter reconstructs background non-destructively and honors eraser strokes`() {
+        // 120x120 teal background with a bright red square object in the center
+        val w = 120
+        val h = 120
+        val bgColor = Color.rgb(40, 175, 130)
+        val objColor = Color.rgb(240, 30, 30)
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x in 46..74 && y in 46..74) objColor else bgColor
+        }
+        val source = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+
+        val removeCenterOp = ObjectRemovalOperation(
+            strokes = listOf(
+                ObjectMaskStroke(
+                    points = listOf(NormPoint(0.42f, 0.50f), NormPoint(0.58f, 0.50f)),
+                    sizeNorm = 0.28f,
+                    isEraser = false
+                )
+            )
+        )
+
+        val inpainted = ObjectInpainter.inpaintBitmap(source, listOf(removeCenterOp))
+        assertEquals(w, inpainted.width)
+        assertEquals(h, inpainted.height)
+        // Original bitmap must remain completely untouched (non-destructive)
+        assertEquals(objColor, source.getPixel(60, 60))
+
+        // Center pixel should now match the teal background rather than the red object
+        val filledCenter = inpainted.getPixel(60, 60)
+        assertTrue(Color.green(filledCenter) > 130)
+        assertTrue(Color.red(filledCenter) < 90)
+
+        // When an eraser stroke covers the center, that region must not be inpainted
+        val erasedCenterOp = ObjectRemovalOperation(
+            strokes = listOf(
+                ObjectMaskStroke(
+                    points = listOf(NormPoint(0.42f, 0.50f), NormPoint(0.58f, 0.50f)),
+                    sizeNorm = 0.28f,
+                    isEraser = false
+                ),
+                ObjectMaskStroke(
+                    points = listOf(NormPoint(0.40f, 0.50f), NormPoint(0.60f, 0.50f)),
+                    sizeNorm = 0.34f,
+                    isEraser = true
+                )
+            )
+        )
+        val erasedResult = ObjectInpainter.inpaintBitmap(source, listOf(erasedCenterOp))
+        assertEquals(objColor, erasedResult.getPixel(60, 60))
+    }
+
+    @Test
+    fun `projects storage persists object removals and pipeline integrates them`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val storage = ProjectsStorage(context)
+        val bmp = createSolidBitmap(80, 80, Color.rgb(30, 120, 200))
+        val project = storage.createProject("InpaintTest", storage.computeBitmapSignature(bmp), bmp)
+
+        val op = ObjectRemovalOperation(
+            strokes = listOf(
+                ObjectMaskStroke(
+                    points = listOf(NormPoint(0.3f, 0.4f), NormPoint(0.7f, 0.6f)),
+                    sizeNorm = 0.08f,
+                    isEraser = false
+                )
+            ),
+            feather = 30f,
+            cropStepIndex = 0
+        )
+        val editState = ProjectEditState(objectRemovals = listOf(op))
+        assertTrue(editState.hasEdits)
+
+        storage.saveProjectStateAndPreview(project.id, editState, bmp)
+        val restored = storage.loadEditState(project.id)
+        assertEquals(1, restored.objectRemovals.size)
+        assertEquals(0.08f, restored.objectRemovals.first().strokes.first().sizeNorm, 0.001f)
+        assertEquals(2, restored.objectRemovals.first().strokes.first().points.size)
+    }
+
+    @Test
+    fun `viewModel supports object mask brush size, eraser, undo and redo`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = BolpikViewModel(app)
+
+        vm.setObjectRemovalMode(true)
+        assertTrue(vm.editorState.value.isObjectRemovalMode)
+
+        vm.setObjectBrushSizeNorm(0.09f)
+        assertEquals(0.09f, vm.editorState.value.objectBrushSizeNorm, 0.001f)
+
+        vm.addObjectMaskStroke(listOf(NormPoint(0.3f, 0.3f), NormPoint(0.5f, 0.5f)))
+        assertEquals(1, vm.editorState.value.pendingObjectMaskStrokes.size)
+        assertFalse(vm.editorState.value.pendingObjectMaskStrokes.first().isEraser)
+
+        vm.setObjectBrushErasing(true)
+        vm.addObjectMaskStroke(listOf(NormPoint(0.4f, 0.4f), NormPoint(0.45f, 0.45f)))
+        assertEquals(2, vm.editorState.value.pendingObjectMaskStrokes.size)
+        assertTrue(vm.editorState.value.pendingObjectMaskStrokes.last().isEraser)
+
+        // Undo removes the eraser stroke; Redo brings it back
+        vm.undo()
+        assertEquals(1, vm.editorState.value.pendingObjectMaskStrokes.size)
+        vm.redo()
+        assertEquals(2, vm.editorState.value.pendingObjectMaskStrokes.size)
+    }
+
+    @Test
+    fun `neutral eyedropper assigns and overwrites temperature and tint sliders and reset zeros active param`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val storage = ProjectsStorage(app)
+        val warmBmp = createSolidBitmap(40, 40, Color.rgb(210, 175, 130))
+        val project = storage.createProject("WarmTest", storage.computeBitmapSignature(warmBmp), warmBmp)
+
+        val vm = BolpikViewModel(app)
+        vm.openProjectInEditor(project)
+        val deadline = System.currentTimeMillis() + 3000L
+        while (vm.editorState.value.workingBitmap == null && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        // Toggling neutral picker flips sampling flag
+        vm.toggleNeutralPicker()
+        assertTrue(vm.editorState.value.isSamplingNeutral)
+
+        // Picking neutral computes temp/tint directly into whiteBalance and switches chip to TEMPERATURE
+        vm.pickNeutralAt(NormPoint(0.5f, 0.5f))
+        val pickDeadline = System.currentTimeMillis() + 3000L
+        while (vm.editorState.value.isSamplingNeutral && System.currentTimeMillis() < pickDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val afterFirstPick = vm.editorState.value
+        assertFalse(afterFirstPick.isSamplingNeutral)
+        assertEquals(AdjustmentParam.TEMPERATURE, afterFirstPick.selectedAdjParam)
+        assertTrue(afterFirstPick.whiteBalance.temperature < 0f)
+
+        // Manual slider adjustment refines the exact same state
+        vm.updateAdjustmentValue(AdjustmentParam.TEMPERATURE, -35f)
+        vm.updateAdjustmentValue(AdjustmentParam.TINT, 18f)
+        assertEquals(-35f, vm.editorState.value.whiteBalance.temperature, 0.01f)
+        assertEquals(18f, vm.editorState.value.whiteBalance.tint, 0.01f)
+
+        // Resetting active param (TEMPERATURE) sets ONLY temperature to 0 while keeping tint
+        vm.selectAdjustmentParam(AdjustmentParam.TEMPERATURE)
+        vm.resetCurrentAdjustmentParam()
+        assertEquals(0f, vm.editorState.value.whiteBalance.temperature, 0.01f)
+        assertEquals(18f, vm.editorState.value.whiteBalance.tint, 0.01f)
+
+        // Picking neutral again overwrites both values cleanly
+        vm.toggleNeutralPicker()
+        vm.pickNeutralAt(NormPoint(0.25f, 0.25f))
+        val secondDeadline = System.currentTimeMillis() + 3000L
+        while (vm.editorState.value.isSamplingNeutral && System.currentTimeMillis() < secondDeadline) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.editorState.value.whiteBalance.temperature < 0f)
+    }
 }
+
 

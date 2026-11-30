@@ -107,7 +107,21 @@ object BackgroundRemover {
         val h = source.height
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
+        applyMaskToPixels(pixels, w, h, mask, threshold, feather)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(true)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
 
+    fun applyMaskToPixels(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        mask: SubjectConfidenceMask,
+        threshold: Float,
+        feather: Float
+    ) {
         val mw = mask.width
         val mh = mask.height
         val mBytes = mask.confidenceBytes
@@ -158,10 +172,5 @@ object BackgroundRemover {
                 }
             }
         }
-
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setHasAlpha(true)
-        out.setPixels(pixels, 0, w, 0, 0, w, h)
-        return out
     }
 }

@@ -52,7 +52,7 @@ enum class AdjustmentParam(val label: String, val min: Float, val max: Float) {
     BRIGHTNESS("Brillo", -100f, 100f),
     CONTRAST("Contraste", -100f, 100f),
     SATURATION("Saturación", -100f, 100f),
-    WARMTH("Calidez", -100f, 100f),
+    TEMPERATURE("Temperatura", -100f, 100f),
     TINT("Matiz", -100f, 100f),
     FADE("Desvanecido", 0f, 100f),
     VIGNETTE("Viñeta", 0f, 100f)
@@ -245,6 +245,20 @@ data class BackgroundRemovalState(
     val feather: Float = 18f     // 0..100
 )
 
+data class ObjectMaskStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val points: List<NormPoint>,
+    val sizeNorm: Float = 0.055f,
+    val isEraser: Boolean = false
+)
+
+data class ObjectRemovalOperation(
+    val id: String = UUID.randomUUID().toString(),
+    val strokes: List<ObjectMaskStroke>,
+    val feather: Float = 30f,
+    val cropStepIndex: Int = 0
+)
+
 enum class FilterCategory(val label: String) {
     ALL("Todos"),
     CINE("Cine"),
@@ -396,6 +410,8 @@ data class EditorDocumentSnapshot(
     val retouch: RetouchState = RetouchState(),
     val selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
     val bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
+    val objectRemovals: List<ObjectRemovalOperation> = emptyList(),
+    val pendingObjectMaskStrokes: List<ObjectMaskStroke> = emptyList(),
     val filterId: String = "original",
     val filterIntensity: Float = 1f,
     val strokes: List<DrawStroke> = emptyList(),
@@ -428,6 +444,7 @@ data class ProjectEditState(
     val retouch: RetouchState = RetouchState(),
     val selectiveMasks: List<SelectiveMaskLayer> = emptyList(),
     val bgRemoval: BackgroundRemovalState = BackgroundRemovalState(),
+    val objectRemovals: List<ObjectRemovalOperation> = emptyList(),
     val filterId: String = "original",
     val filterIntensity: Float = 1f,
     val strokes: List<DrawStroke> = emptyList(),
@@ -445,6 +462,7 @@ data class ProjectEditState(
             retouch.hasChanges ||
             selectiveMasks.any { it.hasLocalAdjustments } ||
             bgRemoval.enabled ||
+            objectRemovals.isNotEmpty() ||
             filterId != "original" ||
             strokes.isNotEmpty() ||
             textLayers.isNotEmpty() ||

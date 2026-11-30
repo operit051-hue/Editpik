@@ -24,6 +24,8 @@ import com.bolpik.studio.model.LightLeakStyle
 import com.bolpik.studio.model.MaskBrushStroke
 import com.bolpik.studio.model.MaskType
 import com.bolpik.studio.model.NormPoint
+import com.bolpik.studio.model.ObjectMaskStroke
+import com.bolpik.studio.model.ObjectRemovalOperation
 import com.bolpik.studio.model.ProjectEditState
 import com.bolpik.studio.model.ProjectStatus
 import com.bolpik.studio.model.RetouchState
@@ -322,6 +324,7 @@ class ProjectsStorage(private val context: Context) {
         if (state.retouch.hasChanges) count++
         count += state.selectiveMasks.count { it.hasLocalAdjustments }
         if (state.bgRemoval.enabled) count++
+        count += state.objectRemovals.size
         if (state.filterId != "original") count++
         count += state.appliedCrops.size
         count += state.strokes.size
@@ -521,6 +524,34 @@ class ProjectsStorage(private val context: Context) {
             put("feather", state.bgRemoval.feather.toDouble())
         }
 
+        val objRemovalsArr = JSONArray()
+        state.objectRemovals.forEach { op ->
+            val stArr = JSONArray()
+            op.strokes.forEach { st ->
+                val ptsArr = JSONArray()
+                st.points.forEach { pt ->
+                    ptsArr.put(JSONObject().apply {
+                        put("x", pt.x.toDouble())
+                        put("y", pt.y.toDouble())
+                    })
+                }
+                stArr.put(JSONObject().apply {
+                    put("id", st.id)
+                    put("sizeNorm", st.sizeNorm.toDouble())
+                    put("isEraser", st.isEraser)
+                    put("points", ptsArr)
+                })
+            }
+            objRemovalsArr.put(
+                JSONObject().apply {
+                    put("id", op.id)
+                    put("feather", op.feather.toDouble())
+                    put("cropStepIndex", op.cropStepIndex)
+                    put("strokes", stArr)
+                }
+            )
+        }
+
         return JSONObject().apply {
             put("adjustments", adjObj)
             put("whiteBalance", wbObj)
@@ -530,6 +561,7 @@ class ProjectsStorage(private val context: Context) {
             put("retouch", retouchObj)
             put("selectiveMasks", masksArr)
             put("bgRemoval", bgObj)
+            put("objectRemovals", objRemovalsArr)
             put("appliedCrops", cropsArr)
             put("filterId", state.filterId)
             put("filterIntensity", state.filterIntensity.toDouble())
@@ -810,6 +842,42 @@ class ProjectsStorage(private val context: Context) {
             )
         } else BackgroundRemovalState()
 
+        val objRemovalsArr = root.optJSONArray("objectRemovals") ?: JSONArray()
+        val objectRemovals = buildList {
+            for (i in 0 until objRemovalsArr.length()) {
+                val opObj = objRemovalsArr.getJSONObject(i)
+                val stArr = opObj.optJSONArray("strokes") ?: JSONArray()
+                val strokesList = buildList {
+                    for (j in 0 until stArr.length()) {
+                        val stObj = stArr.getJSONObject(j)
+                        val ptsArr = stObj.optJSONArray("points") ?: JSONArray()
+                        val pts = buildList {
+                            for (k in 0 until ptsArr.length()) {
+                                val pt = ptsArr.getJSONObject(k)
+                                add(NormPoint(pt.optDouble("x", 0.0).toFloat(), pt.optDouble("y", 0.0).toFloat()))
+                            }
+                        }
+                        add(
+                            ObjectMaskStroke(
+                                id = stObj.optString("id", java.util.UUID.randomUUID().toString()),
+                                points = pts,
+                                sizeNorm = stObj.optDouble("sizeNorm", 0.055).toFloat(),
+                                isEraser = stObj.optBoolean("isEraser", false)
+                            )
+                        )
+                    }
+                }
+                add(
+                    ObjectRemovalOperation(
+                        id = opObj.optString("id", java.util.UUID.randomUUID().toString()),
+                        strokes = strokesList,
+                        feather = opObj.optDouble("feather", 30.0).toFloat(),
+                        cropStepIndex = opObj.optInt("cropStepIndex", 0)
+                    )
+                )
+            }
+        }
+
         return ProjectEditState(
             appliedCrops = appliedCrops,
             adjustments = adjustments,
@@ -820,6 +888,7 @@ class ProjectsStorage(private val context: Context) {
             retouch = retouch,
             selectiveMasks = selectiveMasks,
             bgRemoval = bgRemoval,
+            objectRemovals = objectRemovals,
             filterId = root.optString("filterId", "original"),
             filterIntensity = root.optDouble("filterIntensity", 1.0).toFloat(),
             strokes = strokes,
